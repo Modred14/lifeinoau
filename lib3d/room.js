@@ -36,6 +36,7 @@ import { planEntry, planExit, routeFromTo, walkWorld, safeSpotNear, spotStillVal
 import { enterPose, exitPose } from "./compoundDoor.js";
 import { layoutOf, wallRuns, zoneAt } from "../lib/layouts.js";
 import { homeCameraFor, zoomLimits } from "../lib/homeCamera.js";
+import { compactPlotFor, reachOf } from "../lib/plot.js";
 import { createOccluder } from "./occlusion.js";
 
 const WALL_H = 3.4, // rooms are about twice the floor area they were, so the walls (the ceiling line) rise a little with them
@@ -417,7 +418,7 @@ export function createRoomScene(container, cb = {}) {
     D = room.d;
     const L = layoutOf(room);
     // the plot: a square lawn inside a boundary wall with the garage, driveway, road and neighbours (lib3d/plot3d.js)
-    const built = buildPlot(room, { mat, tree, garage: cb.garage !== false }); // cb.garage === false: a purchase preview (house and a small compound, no garage hall)
+    const built = buildPlot(room, { mat, tree, garage: cb.garage !== false, items: cb.items }); // cb.garage === false: a purchase preview (house and a small compound, no garage hall)
     world.add(built.group);
     roadG = built.road; roadG.visible = roadShown = wantRoad();
     trees.push(...built.trees);
@@ -571,7 +572,9 @@ export function createRoomScene(container, cb = {}) {
   // ----- camera -----
   // Two framings: "house" (the room, with a strip of yard) and "yard" (the whole plot, for placing garden things). The camera eases between them.
   let view = "house";
-  const yardCentre = () => { const p = plotFor(room).plot; return [(p.x0 + p.x1) / 2 - W / 2, (p.z0 + p.z1) / 2 - D / 2]; };
+  /** The plot the camera frames: the small preview compound in Buy mode (it grows to hold what already stands outside), else the real plot. */
+  const viewPlot = () => (cb.garage === false ? compactPlotFor(room, reachOf(room, cb.items)) : plotFor(room));
+  const yardCentre = () => { const p = viewPlot().plot; return [(p.x0 + p.x1) / 2 - W / 2, (p.z0 + p.z1) / 2 - D / 2]; };
   /** Where the camera stands to show the house and the garage beside it, as big as the screen allows: every corner of their box (walls and frame) is projected and the distance and the
    *  target are solved together, so the buildings fill the picture (inside the space the top bar and the bottom bar leave) instead of floating in the middle of a big empty one. */
   function fitBox(box, dir, pad) {
@@ -596,13 +599,13 @@ export function createRoomScene(container, cb = {}) {
       vf = THREE.MathUtils.degToRad(camera.fov),
       hf = 2 * Math.atan(Math.tan(vf / 2) * aspect),
       fitR = (r) => Math.max(r / Math.sin(vf / 2), r / Math.sin(hf / 2));
-    const yardR = plotFor(room).plot.side * 0.5 * Math.SQRT2 + 1.2;
+    const yardR = viewPlot().plot.side * 0.5 * Math.SQRT2 + 1.2;
     const [yx, yz] = yardCentre();
     if (view === "yard") return { dist: fitR(yardR), target: [yx, 0.2, yz], max: fitR(yardR) * 1.15 };
     // the house view: the house and the garage beside it, filling the screen. (On a tall, narrow screen only the front of the garage is kept in, so the house itself stays big.)
     const g = plotFor(room).garage, tall = aspect < 0.8, full = mode === "home";
     const noGarage = cb.garage === false; // the Buy preview: frame the house and a small compound around it, not the garage hall
-    const box = noGarage ? { x0: -W / 2 - 2.4, x1: W / 2 + 2.4, z0: -D / 2 - 2.4, z1: D / 2 + 3.2, h: WALL_H } : { x0: -W / 2 - 0.9, x1: g.x1 - W / 2 + 0.9, z0: Math.min(-D / 2, tall ? g.z1 - 8 - D / 2 : g.z0 - D / 2) - 0.9, z1: Math.max(D / 2, g.z1 - D / 2) + 1.4, h: WALL_H };
+    const box = noGarage ? (() => { const b = { x0: -W / 2 - 2.4, x1: W / 2 + 2.4, z0: -D / 2 - 2.4, z1: D / 2 + 3.2, h: WALL_H }; for (const r of reachOf(room, cb.items)) { b.x0 = Math.min(b.x0, r.x0 - W / 2 - 0.6); b.x1 = Math.max(b.x1, r.x1 - W / 2 + 0.6); b.z0 = Math.min(b.z0, r.z0 - D / 2 - 0.6); b.z1 = Math.max(b.z1, r.z1 - D / 2 + 0.6); } return b; })() : { x0: -W / 2 - 0.9, x1: g.x1 - W / 2 + 0.9, z0: Math.min(-D / 2, tall ? g.z1 - 8 - D / 2 : g.z0 - D / 2) - 0.9, z1: Math.max(D / 2, g.z1 - D / 2) + 1.4, h: WALL_H };
     const pad = full ? { t: Math.min(74, h * 0.12), b: Math.min(86, h * 0.14), l: 14, r: 14 } : { t: 8, b: 8, l: 10, r: 10 };
     const f = fitBox(box, dir ?? camera.position.clone().sub(controls.target), pad);
     return { ...f, max: fitR(yardR) * 1.15 };

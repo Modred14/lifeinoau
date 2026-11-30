@@ -393,7 +393,7 @@ export async function startTrip(env, o) {
     // a vehicle hit somebody (an NPC, you, another player): the sound by how hard, and the page told (o.onHit), for a message or a log
     for (const ev of traffic.sim.takeEvents()) { if (Math.hypot(ev.x - camPt.x, ev.z - camPt.z) < 70) playSound(ev.kind === "launch" ? "crash" : ev.kind === "knockdown" ? "thump" : "bump"); try { o.onHit?.(ev); } catch { /* the page's handler must never stop the trip */ } }
     if (inp.stop) flow.stopAuto(); if (inp.door) flow.pressDoor(); if (inp.goIn) flow.enterNow();
-    home?.update(dt, flow.walker.x, flow.walker.z);
+    home?.update(dt, flow.walker.x, flow.walker.z, cam.position);
     flow.update(dt, { dx: ax2, dz: az2, mag: m2, run: inp.run, gas: inp.gas, brake: inp.brake, steer: inp.steer, exit: inp.exit, enter: inp.enter, close: inp.close, fly: inp.fly, climb: inp.climb });
     lastPhase = F.phase;
     // sound: where the listener is and which way the view faces, what you are riding or driving, who is near. The horn is the held HUD button / H key (input.horn).

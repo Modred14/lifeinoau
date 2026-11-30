@@ -7,6 +7,9 @@ import * as THREE from "three";
 import { buildPlot, GROUND } from "./plot3d.js";
 import { buildHouseShell, WALL_T, entranceOf, HOLE_W } from "./houseShell.js";
 import { buildFurniture } from "./furnitureModels.js";
+import { nightLevel } from "./daylight.js";
+import { indoorFillIntensity } from "../lib/homeCamera.js";
+import { createOccluder } from "./occlusion.js";
 import { tree } from "./trees.js";
 import { makeVehicle } from "./vehicles.js";
 import { ROAD_TOP } from "./roadsurface.js";
@@ -60,6 +63,8 @@ export function createHomeCompound({ parent, svc, room, items = [], vehicles = [
       g.position.set(it.x + w / 2 - W / 2, 0, it.z + d / 2 - D / 2); g.rotation.y = (-(it.rot ?? 0) * Math.PI) / 2; g.userData.itemId = String(it.id); g.userData.item = it; indoor.push(g); interiorG.add(g);
     }
   }
+  // the warm indoor fill: ONE light made with the compound (a light is never added or removed while playing, that recompiles every material); only its strength changes, 0 outside
+  let fill = null; if (interior) { fill = new THREE.HemisphereLight(0xffe6c4, 0x8a6a4c, 0); fill.name = "home-indoor-fill"; frame.add(fill); }
   const floor = new THREE.Mesh(new THREE.BoxGeometry(W + 0.3, 0.34, D + 0.3), mat("#bdb6a6", { roughness: 1 })); floor.position.y = -0.17; frame.add(floor);
 
   // whatever is out on the lawn (the same pieces, the same places as the home screen)
@@ -83,11 +88,25 @@ export function createHomeCompound({ parent, svc, room, items = [], vehicles = [
   const doorAt = portal.door; let view = "chase", mix = 1, inNow = false;
   /** "chase": third person; the roof and the outer skin of the walls melt away while the person is inside. "cutaway": roof and outer skin are always off, so the whole inside can be seen. */
   const setView = (v) => { view = v === "cutaway" ? "cutaway" : "chase"; };
-  function update(dt, px, pz) { // the front door opens as someone comes close to it, from either side
+  // furniture standing between the chase camera and the person fades out (the compound is scaled, so the maths is done on world-space points on the person)
+  const occluder = interior ? createOccluder(THREE) : null, v0 = new THREE.Vector3(), v1 = new THREE.Vector3(), spots = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  function fadeFurniture(dt, px, pz, camPos) {
+    if (!occluder) return;
+    const on = !!camPos && (inNow || view === "cutaway") && indoor.length > 0;
+    if (on) {
+      parent.updateMatrixWorld(true); frame.updateMatrixWorld(true);
+      const floorY = frame.localToWorld(v0.set(0, 0, 0)).y, p0 = parent.localToWorld(v0.set(0, 0, 0)).y, metre = parent.localToWorld(v1.set(0, 1, 0)).y - p0; // one metre of the person's space, in world units
+      [0.45, 1.05, 1.6].forEach((y, i) => parent.localToWorld(spots[i].set(px, y, pz)));
+      occluder.update(dt, camPos, null, indoor, { floor: 0.16, points: spots, minTop: floorY + 0.45 * metre, slack: 0.4 * metre, enabled: true });
+    } else occluder.update(dt, camPos ?? v0, null, indoor, { enabled: false });
+  }
+  function update(dt, px, pz, camPos = null) { // the front door opens as someone comes close to it, from either side
     const near = Math.min(1, Math.max(0, 1 - (Math.hypot(px - doorAt.x, pz - doorAt.z) / CELL_M - 0.9) / 1.9));
     inNow = interior && site.insideHouse(px, pz);
     const want = !interior ? 1 : view === "cutaway" ? 0 : inNow ? 0 : 1; mix += (want - mix) * (1 - Math.exp(-dt * 6));
     shell.update(dt, { mix: Math.abs(want - mix) < 0.01 ? want : mix, near });
+    if (fill) fill.intensity = indoorFillIntensity(mix, nightLevel());
+    fadeFurniture(dt, px, pz, camPos);
   }
   function dispose() {
     for (const id of bodies) svc.world.removeBody(id);

@@ -34,3 +34,29 @@ console.log(bad ? `\n${bad} check(s) failed` : "\nAll checks passed");
   chk("with fading off (buy mode, asleep, outdoors) everything is solid", all.every((g) => op(g) === 1));
   console.log(bad ? `\n${bad} check(s) failed` : "\nAll fader checks passed");
 }
+
+// ---- the indoor fill: why large pieces went black at night, and that it never lights the outside ----
+{
+  const { indoorFillIntensity: f } = await import("../lib/homeCamera.js");
+  chk("inside the home at night the fill is strong enough to light every face of a sofa (>= 0.7)", f(0, 1) >= 0.7, String(f(0, 1)));
+  chk("inside by day it is gentler, but still on", f(0, 0) > 0 && f(0, 0) < f(0, 1));
+  chk("outside the house (roofed, mix 1) it is off, so the map outdoors is never changed", f(1, 1) === 0 && f(1, 0) === 0);
+  chk("it eases in and out with the roof cutaway", f(0.5, 1) > 0 && f(0.5, 1) < f(0, 1));
+  const src = (await import("node:fs")).readFileSync(new URL("../lib3d/homeCompound.js", import.meta.url), "utf8");
+  chk("the compound creates its fill once, in an interior, and only sets its intensity afterwards", /new THREE\.HemisphereLight\(0xffe6c4/.test(src) && (src.match(/new THREE\.HemisphereLight/g) || []).length === 1 && /fill\.intensity = indoorFillIntensity/.test(src));
+  console.log(bad ? `\n${bad} check(s) failed` : "\nAll indoor-fill checks passed");
+}
+
+// ---- the fader in a SCALED scene (the walkable home sits in a world group scaled 0.1): world-space points, thresholds in world units ----
+{
+  const THREE = await import("three"), { createOccluder } = await import("../lib3d/occlusion.js"), occ = createOccluder(THREE), S = 0.1;
+  const world = new THREE.Group(); world.scale.setScalar(S); world.updateMatrixWorld(true);
+  const mk = (x, z, h) => { const g = new THREE.Group(), m = new THREE.Mesh(new THREE.BoxGeometry(1.6, h, 0.9), new THREE.MeshStandardMaterial({ color: "#445" })); m.position.y = h / 2; g.add(m); g.position.set(x, 0, z); world.add(g); return g; };
+  const sofa = mk(1.4, 1.4, 0.9), tv = mk(-3, 3, 1.1), tvNear = mk(1.0, 1.0, 1.1), me = [0.45, 1.05, 1.6].map((y) => world.localToWorld(new THREE.Vector3(0, y, 0)));
+  const cam = world.localToWorld(new THREE.Vector3(10, 7, 10)), all = [sofa, tv, tvNear], opts = { floor: 0.16, points: me, minTop: 0.45 * S, slack: 0.4 * S };
+  for (let i = 0; i < 80; i++) occ.update(1 / 30, cam, null, all, opts);
+  const op = (g) => g.children[0].material.opacity;
+  chk("in the scaled home scene a piece beside the character on the camera's line fades, one elsewhere does not", op(tvNear) < 0.3 && op(tv) === 1, [op(sofa), op(tv), op(tvNear)].join());
+  for (let i = 0; i < 80; i++) occ.update(1 / 30, cam, null, all, { ...opts, enabled: false });
+  chk("and is solid again when fading is off (outdoors or in the other view)", all.every((g) => op(g) === 1));
+}

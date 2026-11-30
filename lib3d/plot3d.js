@@ -4,7 +4,7 @@
 // Everything is placed from the same rectangles the server uses to check where outdoor things may stand, so what you see is what is allowed.
 // World coordinates: x = cell - w/2, z = cell - d/2 (the room is centred on the origin); the lawn's top is at y = GROUND.
 import * as THREE from "three";
-import { plotFor, PLOT_RULES } from "../lib/plot.js";
+import { plotFor, compactPlotFor, reachOf, PLOT_RULES } from "../lib/plot.js";
 import { homeStyle } from "../lib/homeStyle.js";
 import { createHolder } from "./modelCache.js";
 
@@ -17,8 +17,8 @@ const hits = (r, x, z, w, d) => x < r.x1 && x + w > r.x0 && z < r.z1 && z + d > 
  * lib3d/modelCache.js: building the plot again (re-entering the home, resizing it) makes new meshes and materials over geometry that is already built. Each mesh keeps its own
  * position, material and shadow flags. Call release() (or dispose the group with room.js's dispose(), which does) when the plot goes.
  */
-export function buildPlot(room, { mat, tree, embedded = false, garage = true }) {
-  const P = plotFor(room), st = homeStyle(room), W = room.w, D = room.d, g = new THREE.Group(), trees = [], R = PLOT_RULES, hold = createHolder();
+export function buildPlot(room, { mat, tree, embedded = false, garage = true, items = [] }) {
+  const compact = garage === false, P = compact ? compactPlotFor(room, reachOf(room, items)) : plotFor(room), st = homeStyle(room), W = room.w, D = room.d, g = new THREE.Group(), trees = [], R = PLOT_RULES, hold = createHolder();
   const boxGeo = (w, h, d) => hold.get(`plot:box:${w}|${h}|${d}`, () => new THREE.BoxGeometry(w, h, d), { priority: 1 });
   const icoGeo = (r, detail) => hold.get(`plot:ico:${r}|${detail}`, () => new THREE.IcosahedronGeometry(r, detail), { priority: 1 });
   g.userData.release = hold.releaseAll;
@@ -46,10 +46,10 @@ export function buildPlot(room, { mat, tree, embedded = false, garage = true }) 
   for (let z = pl.z0 + 1; z < pl.z1 - 1; z += 2) slab({ x0: pl.x0 + 1, x1: pl.x1 - 1, z0: z, z1: Math.min(z + 1, pl.z1 - 1) }, GROUND + 0.004, 0.004, M.lawn2);
 
   // ---- paving: the driveway (joints every three cells), its flared mouth, the footpath, the front walk ----
-  paved(P.drive, GROUND, T, M.paving); paved(P.apron, GROUND, T + 0.004, M.paving);
-  for (let z = P.drive.z0 + 3; z < P.drive.z1; z += 3) paved({ x0: P.drive.x0, x1: P.drive.x1, z0: z - 0.03, z1: z + 0.03 }, GROUND + T, 0.004, M.pavingJoint);
-  paved({ x0: (P.drive.x0 + P.drive.x1) / 2 - 0.03, x1: (P.drive.x0 + P.drive.x1) / 2 + 0.03, z0: P.drive.z0, z1: P.drive.z1 }, GROUND + T, 0.004, M.pavingJoint);
-  for (const r of [...P.path, P.link]) paved(r, GROUND, T, M.path);
+  if (!compact) paved(P.drive, GROUND, T, M.paving); if (!compact) paved(P.apron, GROUND, T + 0.004, M.paving);
+  if (!compact) for (let z = P.drive.z0 + 3; z < P.drive.z1; z += 3) paved({ x0: P.drive.x0, x1: P.drive.x1, z0: z - 0.03, z1: z + 0.03 }, GROUND + T, 0.004, M.pavingJoint);
+  if (!compact) paved({ x0: (P.drive.x0 + P.drive.x1) / 2 - 0.03, x1: (P.drive.x0 + P.drive.x1) / 2 + 0.03, z0: P.drive.z0, z1: P.drive.z1 }, GROUND + T, 0.004, M.pavingJoint);
+  for (const r of [...P.path, ...(P.link ? [P.link] : [])]) paved(r, GROUND, T, M.path);
   slab({ x0: P.doorOut.x - 1.5, x1: P.doorOut.x + 1.5, z0: room.layout ? D : D - 2, z1: room.layout ? D + 1 : D }, GROUND, T + 0.004, M.concrete); // the step outside the front door
 
   // ---- the road along the south edge, beyond a footpath and a kerb ----
@@ -66,7 +66,7 @@ export function buildPlot(room, { mat, tree, embedded = false, garage = true }) 
   const run = (xa, xb, za, zb) => { const r = { x0: Math.min(xa, xb) - (xa === xb ? wallT / 2 : 0), x1: Math.max(xa, xb) + (xa === xb ? wallT / 2 : 0), z0: Math.min(za, zb) - (za === zb ? wallT / 2 : 0), z1: Math.max(za, zb) + (za === zb ? wallT / 2 : 0) }; if (r.x1 - r.x0 > 0.01 && r.z1 - r.z0 > 0.01) { slab(r, GROUND, wallH, M.wall, true); slab({ x0: r.x0 - 0.04, x1: r.x1 + 0.04, z0: r.z0 - 0.04, z1: r.z1 + 0.04 }, GROUND + wallH, 0.06, M.cap); } };
   const nz = bandC(pl.z0, 1), sz = bandC(pl.z1, -1), wxl = bandC(pl.x0, 1), exl = bandC(pl.x1, -1);
   run(pl.x0, pl.x1, nz, nz); run(pl.x0, pl.x0, pl.z0, pl.z1); run(pl.x1, pl.x1, pl.z0, pl.z1);
-  const gaps = [P.gate, P.footGate].sort((a, b) => a.x0 - b.x0); let cx = pl.x0;
+  const gaps = [P.gate, P.footGate].filter(Boolean).sort((a, b) => a.x0 - b.x0); let cx = pl.x0;
   for (const gp of gaps) { run(cx, gp.x0, sz + 0.5, sz + 0.5); cx = gp.x1; } run(cx, pl.x1, sz + 0.5, sz + 0.5);
   // pillars every four cells and either side of both gates
   const pillar = (x, z, h = 1.25) => { const m = slab({ x0: x - 0.22, x1: x + 0.22, z0: z - 0.22, z1: z + 0.22 }, GROUND, h, M.wall, true); slab({ x0: x - 0.3, x1: x + 0.3, z0: z - 0.3, z1: z + 0.3 }, GROUND + h, 0.08, M.cap); return m; };
@@ -104,7 +104,7 @@ export function buildPlot(room, { mat, tree, embedded = false, garage = true }) 
 
   } // garage
   // ---- hedges inside the wall (never across a gate or the driveway), and the trees ----
-  const gate = (x, z) => [P.gate, P.footGate].some((gp) => x > gp.x0 - 0.9 && x < gp.x1 + 0.9 && z > pl.z1 - 1.6);
+  const gate = (x, z) => [P.gate, P.footGate].filter(Boolean).some((gp) => x > gp.x0 - 0.9 && x < gp.x1 + 0.9 && z > pl.z1 - 1.6);
   const bush = (x, z, k, i) => { const m = new THREE.Mesh(icoGeo(0.34 * k, 1), i % 2 ? M.hedge : M.hedge2); m.position.set(wx(x), GROUND + 0.28 * k, wz(z)); m.scale.set(1.2, 0.9, 1.2); m.castShadow = true; g.add(m); };
   let n = 0;
   for (let x = pl.x0 + 1.2; x < pl.x1 - 0.8; x += 1.1) { if (!gate(x, pl.z1)) bush(x, pl.z1 - 0.62, 0.9, n++); bush(x, pl.z0 + 0.7, 1, n++); }

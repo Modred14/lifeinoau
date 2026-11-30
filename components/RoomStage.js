@@ -18,7 +18,7 @@ export default function RoomStage({ room, items, roomError, onRetry, look, gende
       try {
         const { createRoomScene } = await import("../lib3d/room.js"); if (!alive) return;
         s = createRoomScene(box.current, {
-          garage,                                           // false: a purchase preview shows the house and a small compound only
+          items, garage,                                           // false: a purchase preview shows the house and a small compound only
           onSelect: (id) => cbs.current.onSelect?.(id),
           onMove: (id, p) => cbs.current.onMove?.(id, p),
           onBlocked: (why) => cbs.current.onBlocked?.(why),

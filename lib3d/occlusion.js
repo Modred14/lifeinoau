@@ -12,12 +12,14 @@ export function createOccluder(THREE) {
     for (const e of s.mats) { if (k <= 0.001) { e.m.transparent = e.t; e.m.opacity = e.o; e.m.depthWrite = e.w; } else { e.m.transparent = true; e.m.depthWrite = k < 0.5 ? e.w : false; e.m.opacity = e.o * (1 - k * (1 - floor)); } e.m.needsUpdate = e.m.needsUpdate; }
   }
   /** groups: the pieces to test; skip: a Set of groups never faded (the one being arranged); cam/head/chest: THREE.Vector3. Returns how many pieces are faded. */
-  function update(dt, cam, player, groups, { floor = 0.18, skip = null, enabled = true } = {}) {
+  function update(dt, cam, player, groups, { floor = 0.18, skip = null, enabled = true, points = null, minTop = 0.45, slack = 0.35 } = {}) {
+    // `points`: THREE.Vector3 spots on the character in WORLD space (the walkable home, whose scene is scaled); else the character is {x, z} in the scene's own units (the Buy room)
     let n = 0; const c = cam.toArray();
     for (const g of groups) {
       const s = boxOf(g); let want = 0;
-      if (enabled && !(skip && skip.has(g)) && g.visible && s.max[1] > 0.45) { // a low rug or a mat never blocks the view
-        for (const y of [0.45, 1.05, 1.6]) { pt.set(player.x, y, player.z); if (blocksView(c, pt.toArray(), s.min, s.max)) { want = 1; break; } }
+      if (enabled && !(skip && skip.has(g)) && g.visible && s.max[1] > minTop) { // a low rug or a mat never blocks the view
+        if (points) { for (const q of points) if (blocksView(c, q.toArray(), s.min, s.max, slack)) { want = 1; break; } }
+        else for (const y of [0.45, 1.05, 1.6]) { pt.set(player.x, y, player.z); if (blocksView(c, pt.toArray(), s.min, s.max, slack)) { want = 1; break; } }
       }
       s.k = (s.k ?? 0) + (want - (s.k ?? 0)) * (1 - Math.exp(-dt * 10));
       if (s.k < 0.01 && want === 0) { if (s.applied) { apply(g, s, 0, floor); s.applied = false; } } else { apply(g, s, s.k, floor); s.applied = true; }

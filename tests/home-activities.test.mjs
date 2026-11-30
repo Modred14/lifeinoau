@@ -67,14 +67,23 @@ for (const hostel of ["Awo", "Ojaja", "Off-campus", "1-Bedroom Flat", "2-Bedroom
   const t1 = H.chooseSpot("nap", { items, room, from: spawn, env, free: fits }); if (t1?.key) { const t2 = H.chooseSpot("nap", { items, room, from: spawn, env, free: fits, taken: [t1.key] }); chk(`${tag} a seat that is taken is not chosen again`, !t2?.key || t2.key !== t1.key); }
   removeSiteCollision(svc.world);
 }
-console.log(bad ? `\n${bad} check(s) failed` : "\nAll checks passed"); process.exit(bad ? 1 : 0);
 
 // ---- the panel only offers what the home actually has ----
 {
   const { listActivities } = await import("../lib/homeActivities.js"), { roomFor } = await import("../lib/room.js");
   const room = roomFor("Awo", "p"), none = listActivities({ items: [], room, ctx: {} });
   console.log(none.every((a) => a.present === false) ? "OK   an empty hostel offers no activity at all (no shower, toilet, cooker or table is invented)" : "FAIL an empty hostel offers activities: " + none.filter((a) => a.present).map((a) => a.id));
-  if (!none.every((a) => a.present === false)) process.exitCode = 1;
+  if (!none.every((a) => a.present === false)) bad++;
   const bed = [{ id: "b1", key: "single_bed", x: 2, z: 2, rot: 0, placed: true }], withBed = listActivities({ items: bed, room, ctx: { energy: 10 } }).filter((a) => a.present).map((a) => a.id);
-  const ok = withBed.join() === "sleep"; console.log(ok ? "OK   placing a bed makes Sleep appear, and nothing else" : "FAIL a bed offers " + withBed); if (!ok) process.exitCode = 1;
+  const ok = withBed.join() === "sleep"; console.log(ok ? "OK   placing a bed makes Sleep appear, and nothing else" : "FAIL a bed offers " + withBed); if (!ok) bad++;
 }
+
+// ---- every home activity plays a REAL clip: a baked bone animation that exists in the clip library (no activity points at a name nothing bakes) ----
+{
+  const { ACTIVITIES } = await import("../lib/homeActivities.js"), { ACTIVITY_CLIP_NAMES } = await import("../lib3d/avatar/activityClips.js"), known = new Set([...ACTIVITY_CLIP_NAMES, "sit"]); // "sit" is baked in npcClips.js (sitClip)
+  const missing = Object.entries(ACTIVITIES).filter(([, a]) => !known.has(a.clip)).map(([id, a]) => `${id}:${a.clip}`);
+  console.log(missing.length ? "FAIL activities with no clip: " + missing : `OK   all ${Object.keys(ACTIVITIES).length} home activities play a clip that exists in the library`);
+  if (missing.length) bad++;
+}
+
+console.log(bad ? `\n${bad} check(s) failed` : "\nAll checks passed"); process.exit(bad ? 1 : 0);
