@@ -1,5 +1,6 @@
 // components/apps/GroupChat.js: the discussion of a group (faculty or custom). It shows what the server returns and sends one request per tap;
-// who may read, post or delete is decided by the server (lib/groupChat.js). It refreshes while open, like the rest of the Groups app.
+// who may read, post or delete is decided by the server (lib/groupChat.js). It updates like the same chat in the Messages app (useGroupThread.js);
+// replying and ticks are in the Messages app, and the quote of a reply is shown here too.
 "use client";
 import { useRef, useState } from "react";
 import { call, notifyError } from "@/lib/client";
@@ -8,10 +9,11 @@ import LoadError from "@/components/LoadError";
 import Loader from "@/components/Loader";
 import { Icon } from "../Icon";
 import PlayerAvatar from "../PlayerAvatar";
-import { useLive, when, Empty } from "./sugKit";
+import { when, Empty } from "./sugKit";
+import { useGroupThread } from "./useGroupThread";
 
 export default function GroupChat({ path, onChanged }) {
-  const { d, load, loadFailed } = useLive(path, 8000);
+  const { d, load, loadFailed } = useGroupThread(path);
   const [text, setText] = useState(""), [busy, setBusy] = useState(false), [older, setOlder] = useState({ for: path, rows: [], more: null });
   const sending = useRef(false);
   const extra = older.for === path ? older : { rows: [], more: null };
@@ -54,6 +56,7 @@ export default function GroupChat({ path, onChanged }) {
               {m.mine ? null : <PlayerAvatar name={m.from} size={32} />}
               <div className="gr-bubble">
                 {m.mine ? null : <b>{m.from}</b>}
+                {m.reply ? <blockquote className="gr-quote">{m.reply.unavailable ? "Original message unavailable" : <><b>{m.reply.mine ? "You" : m.reply.from}</b> {m.reply.body}</>}</blockquote> : null}
                 <p>{m.body}</p>
                 <small>{when(m.at)}</small>
               </div>

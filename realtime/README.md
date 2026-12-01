@@ -5,6 +5,8 @@ realtime/README.md
 The website runs on Vercel, which cannot keep a connection open. Real-time chat (messages that arrive instantly, ticks, online
 status, typing) therefore runs as one small extra Node program from this same repository: `realtime/server.js` (Socket.IO).
 
+It also pushes group chat posts, ticks and typing. **After an update that changes this server or `lib/chatCore.js` / `lib/groupChat.js`, redeploy it** (apply the database migrations first).
+
 You can skip it. If `REALTIME_URL` is not set, the Messages app still works over plain HTTP with light polling, just without
 instant delivery, online status or typing.
 

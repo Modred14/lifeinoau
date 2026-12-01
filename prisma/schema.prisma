@@ -1506,6 +1506,8 @@ model FacultyGroupMember {
   characterId String       @unique // a player is in one group only
   joinedAt    DateTime     @default(now())
   lastReadId  BigInt       @default(0) // newest group message this player has seen
+  lastDeliveredId BigInt @default(0) // newest group post that reached one of this player's devices (two grey ticks)
+  joinMsgId       BigInt @default(0) // newest post that existed when they joined (set by a database trigger)
   group       FacultyGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
   character   Character    @relation(fields: [characterId], references: [id], onDelete: Cascade)
 
@@ -1532,6 +1534,8 @@ model CustomGroupMember {
   role        String      @default("MEMBER") // OWNER | ADMIN | MEMBER
   joinedAt    DateTime    @default(now())
   lastReadId  BigInt      @default(0)
+  lastDeliveredId BigInt @default(0) // newest group post that reached one of this player's devices (two grey ticks)
+  joinMsgId       BigInt @default(0) // newest post that existed when they joined (set by a database trigger)
   group       CustomGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
   character   Character   @relation(fields: [characterId], references: [id], onDelete: Cascade)
 
@@ -1559,6 +1563,7 @@ model GroupMessage {
   customGroupId  Int?
   senderId       String
   body           String
+  replyToId      BigInt? // the post this one answers (not a foreign key: old posts are trimmed)
   createdAt      DateTime      @default(now())
   deletedAt      DateTime?
   facultyGroup   FacultyGroup? @relation(fields: [facultyGroupId], references: [id], onDelete: Cascade)

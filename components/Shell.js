@@ -36,7 +36,7 @@ export default function Shell({ children }) {
     [loggingOut, setLoggingOut] = useState(false),
     g = useGame(), // one copy of the player's state, shared with the home screen: a change made anywhere shows here at once
     st = g?.character?.hostel ? g : null,
-    unreadChats = useChat((x) => x.unread),
+    unreadChats = useChat((x) => x.unread + x.groupUnread),
     [phone, setPhone] = useState(false),
     [phoneApp, setPhoneApp] = useState(null),
     [phoneWith, setPhoneWith] = useState(null), // a player to open a chat with (set when you tap "Message" on a name tag)

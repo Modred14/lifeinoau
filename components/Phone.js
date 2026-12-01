@@ -97,7 +97,7 @@ export default function Phone({ open, onClose, st, held = false, firstApp, initi
   const [app, setApp] = useState(null);
   const [peer, setPeer] = useState(null); // the player Messages should open on when another app sends you there (the Developer app's Message button)
   const [groupId, setGroupId] = useState(null); // the custom group Groups should open on, when a group chat's info is tapped
-  const unread = useChat((s) => s.unread); // pushed by the chat connection: nothing is polled for it any more
+  const unread = useChat((s) => s.unread + s.groupUnread); // private and group messages, kept current by the chat connection
   const gamesBadge = useGamesBadge(open); // challenges waiting for you, or a match where it is your move
   const updateAvailable = usePwaUpdate();
   const [appLoading, setAppLoading] = useState(false);

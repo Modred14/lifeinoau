@@ -28,13 +28,13 @@ import {
 } from "@/lib/gameStore";
 import { createSerial } from "@/lib/optimistic";
 import { chat, useChat } from "@/lib/chat";
-import { KIND, parseMoney, naira as fmt } from "@/lib/chatShared";
+import { KIND, parseMoney, naira as fmt, groupKey, groupTickOf, typingLabel } from "@/lib/chatShared";
 import { Icon } from "../Icon";
 import { Spinner } from "../Loader";
 import PlayerAvatar from "../PlayerAvatar";
 import "./messages-app.css";
 import GroupConversation, { GroupAvatar } from "./GroupConversation";
-import { useLive } from "./sugKit";
+import Ticks from "./Ticks";
 
 const lc = (n = "") => String(n).toLowerCase();
 const samePushKey = (subscription, expected) => {
@@ -115,35 +115,6 @@ function Avatar({ name, size = 44, online }) {
   );
 }
 
-/** The tick under your own message. state: sending | sent | delivered | read | failed */
-function Ticks({ state }) {
-  const label = {
-    sending: "Sending",
-    sent: "Sent",
-    delivered: "Delivered",
-    read: "Read",
-    failed: "Not sent",
-  }[state];
-  return (
-    <span className={"ms-tick " + state} role="img" aria-label={label}>
-      {state === "sending" ? (
-        <Icon name="clock" size={12} />
-      ) : state === "failed" ? (
-        <Icon name="alert" size={13} weight="fill" />
-      ) : (
-        <svg viewBox="0 0 18 11" width="17" height="11" aria-hidden="true">
-          <path d="M1 5.8 4.4 9.2 10.8 1.6" />
-          {(state === "delivered" || state === "read") && (
-            <path className="second" d="M7.2 8.6 7.9 9.2 14.3 1.6" />
-          )}
-        </svg>
-      )}
-    </span>
-  );
-}
-
-
-
 /** Show the banner when the browser is offline, or when reconnecting takes more than a moment (so quick reconnects never flash). */
 function useLate(st) {
   const [late, setLate] = useState(false);
@@ -182,7 +153,6 @@ export default function MessagesApp({ onHome, onOpenApp, initialWho = null }) {
 function Inbox({ onHome, onOpen, onOpenGroup }) {
   const router = useRouter();
   const st = useChat();
-  const groups = useLive("/api/groups/chats", 10000); // the faculty group and custom groups, listed among the private chats
   const [q, setQ] = useState(""),
     [found, setFound] = useState(null),
     [filter, setFilter] = useState("all"),
@@ -191,6 +161,7 @@ function Inbox({ onHome, onOpen, onOpenGroup }) {
     late = useLate(st);
   useEffect(() => {
     chat.watchInbox(true);
+    chat.loadGroups(); // the faculty group and custom groups, listed among the private chats
     return () => chat.watchInbox(false);
   }, []);
   useEffect(() => {
@@ -278,8 +249,8 @@ function Inbox({ onHome, onOpen, onOpenGroup }) {
   const inbox = st.inbox,
     unread = st.unread,
     live = st.link === "live";
-  const groupChats = groups.d?.chats ?? [],
-    groupUnread = groupChats.reduce((n, g) => n + g.unread, 0);
+  const groupChats = st.groups ?? [],
+    groupUnread = st.groupUnread;
   // one list, newest first, as in any chat app. Groups have no online state.
   const rows = [...(inbox ?? []), ...(filter === "online" ? [] : groupChats.map((g) => ({ ...g, group: true })))].sort((a, b) => new Date(b.at ?? 0) - new Date(a.at ?? 0)).filter((c) =>
     filter === "unread"
@@ -391,7 +362,7 @@ function Inbox({ onHome, onOpen, onOpenGroup }) {
           <Spinner />
         ) : rows.length ? (
           rows.map((c) => c.group ? (
-            <GroupRow key={`${c.kind}-${c.id}`} g={c} onOpen={() => onOpenGroup({ kind: c.kind, id: c.id, name: c.name })} />
+            <GroupRow key={`${c.kind}-${c.id}`} g={c} typing={st.groupTyping[groupKey(c.kind, c.id)]} onOpen={() => onOpenGroup({ kind: c.kind, id: c.id, name: c.name })} />
           ) : (
             <Row
               key={c.name}
@@ -467,7 +438,8 @@ function Row({ c, online, typing, onOpen }) {
   );
 }
 
-function GroupRow({ g, onOpen }) {
+function GroupRow({ g, typing, onOpen }) {
+  const state = g.last?.mine && !g.last.deleted ? groupTickOf(g.last.id, g) : null, typers = typingLabel(typing);
   const who = g.last && !g.last.deleted ? (g.last.mine ? "You: " : `${g.last.from}: `) : "";
   return (
     <button type="button" className="ms-conv" onClick={onOpen} aria-label={`${g.name}, group${g.unread ? `, ${g.unread} unread` : ""}`}>
@@ -478,9 +450,14 @@ function GroupRow({ g, onOpen }) {
           <time className={g.unread ? "unread" : ""}>{g.last ? listTime(g.at) : ""}</time>
         </span>
         <span className="ms-c2">
-          <small className={g.unread ? "unread" : ""}>
-            <span>{g.last ? who + g.last.body : g.kind === "faculty" ? "Your faculty group. Say hello." : "No messages yet"}</span>
-          </small>
+          {typers ? (
+            <small className="typing">{typers}</small>
+          ) : (
+            <small className={g.unread ? "unread" : ""}>
+              {state && <Ticks state={state} />}
+              <span>{g.last ? who + g.last.body : g.kind === "faculty" ? "Your faculty group. Say hello." : "No messages yet"}</span>
+            </small>
+          )}
           {g.unread > 0 && <i className="ms-dot" aria-hidden="true">{g.unread > 99 ? "99+" : g.unread}</i>}
         </span>
       </span>

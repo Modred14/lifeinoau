@@ -12,6 +12,7 @@ import { pathToFileURL } from "node:url";
 import { Server } from "socket.io";
 import { verifyChatPass, bodyIsSigned } from "../lib/chatAuth.js";
 import * as core from "../lib/chatCore.js";
+import * as groups from "../lib/groupChat.js";
 import { gateOf } from "../lib/accountGate.js";
 import { sendChatPush } from "../lib/chatPush.js";
 import { routeRtc, rtcLimiter } from "../lib/voice/rtcRelay.js";
@@ -27,6 +28,7 @@ const MARKET_VALUE_EVERY_MS = 300_000; // stored holding values (net worth, Forb
 const OCC_ROOM = "occ"; // sockets that have the map open: they get the building head counts (lib/occupancy.js, docs/BUILDING-OCCUPANCY.md)
 const OCC_PUSH_MS = 100; // changes that happen within this time are sent as ONE message
 const OCC_SWEEP_MS = 15_000; // how often connections that stopped reporting are forgotten
+const GROUP_AUDIENCE_MS = 10_000; // a group's member list is remembered this long for typing notices
 const POP_PUSH_MS = 1000; // the header's campus population is pushed at most once a second, however many players enter (docs/CAMPUS-POPULATION.md)
 
 export function createRealtime({ db, secret, origins = [], log = console, graceMs = GRACE_MS, market = null, occupancy = null, occSweepMs = OCC_SWEEP_MS }) {
@@ -130,6 +132,28 @@ export function createRealtime({ db, secret, origins = [], log = console, graceM
   const room = (id) => "u:" + id; // everything addressed to one player (all their devices)
   const watchers = (id) => "p:" + id; // everyone who wants to see this player's online status
 
+  // ---------- group chats (faculty and custom): posts are stored by the website, which tells this server; typing passes straight through ----------
+  const isGroup = (kind, id) => (kind === "faculty" || kind === "custom") && Number.isInteger(id) && id > 0 && id <= 2_147_483_647;
+  const audiences = new Map(); // "kind:id" -> { at, p } (for typing only: posts and ticks always ask the database)
+  const typingAudience = (kind, id) => {
+    const key = kind + ":" + id;
+    let a = audiences.get(key);
+    if (!a || Date.now() - a.at > GROUP_AUDIENCE_MS) {
+      if (audiences.size > 2000) audiences.clear();
+      a = { at: Date.now(), p: groups.audience(db, kind, id) };
+      audiences.set(key, a); a.p.catch(() => audiences.delete(key));
+    }
+    return a.p;
+  };
+  /** The connected players among `ids`, leaving out anyone blocked by or blocking `fromId`. */
+  const reachable = async (ids, fromId, blocksFor = (id) => core.blockSets(db, id)) => { // asked fresh for posts and ticks; typing passes the remembered copy
+    const online = ids.filter(isOnline);
+    if (!online.length) return online;
+    const b = await blocksFor(fromId);
+    return online.filter((id) => id === fromId || !hidden(b, id));
+  };
+  const toPlayers = (ids, event, data) => { if (ids.length) io.to(ids.map(room)).emit(event, data); }; // an empty list would mean "everybody"
+
   io.on("connection", (socket) => {
     const me = socket.data.me;
     socket.data.watching = new Set();
@@ -180,7 +204,8 @@ export function createRealtime({ db, secret, origins = [], log = console, graceM
       } catch (e) { fail(ack, e); }
     });
 
-    socket.on("typing", async (msg) => {
+    socket.on("typing", async (msg, ack) => {
+      ack?.({ ok: true }); // nothing to report: answered at once so the browser never mistakes silence for a dead connection
       try {
         const peer = await core.playerByName(db, msg?.to);
         if (!peer || peer.id === me.id || !socket.data.watching.has(peer.id)) return; // only people whose chat this player has open
@@ -189,6 +214,21 @@ export function createRealtime({ db, secret, origins = [], log = console, graceM
         typingAt.set(peer.id, now);
         if (hidden(await blocksOf(me.id), peer.id)) return;
         io.to(room(peer.id)).emit("typing", { from: me.name, on: !!msg.on });
+      } catch { /* typing is a nicety: never worth an error */ }
+    });
+
+    socket.on("gtyping", async (msg, ack) => {
+      ack?.({ ok: true });
+      try {
+        const kind = msg?.kind, id = msg?.id;
+        if (!isGroup(kind, id)) return;
+        const now = Date.now(), key = kind + ":" + id;
+        if (!msg.on) typingAt.delete(key); // stopping is always passed on, and starting again straight after is too
+        else if (now - (typingAt.get(key) ?? 0) < 1500) return;
+        else typingAt.set(key, now);
+        const members = await typingAudience(kind, id);
+        if (!members.includes(me.id)) return; // only members can be heard
+        toPlayers((await reachable(members, me.id, blocksOf)).filter((x) => x !== me.id), "gtyping", { kind, id, from: me.name, on: !!msg.on });
       } catch { /* typing is a nicety: never worth an error */ }
     });
 
@@ -292,8 +332,8 @@ export function createRealtime({ db, secret, origins = [], log = console, graceM
       try {
         // everything sent to this player while they were away now counts as delivered: their friends' ticks turn double
         for (const d of await core.markAllDelivered(db, me)) io.to(room(d.peerId)).emit("delivered", { by: me.name, upTo: d.upTo });
-        socket.emit("hello", { unread: await core.unreadTotal(db, me), at: Date.now() });
-      } catch (e) { log.error?.("[realtime] hello", e); socket.emit("hello", { unread: null, at: Date.now() }); }
+        socket.emit("hello", { unread: await core.unreadTotal(db, me), groups: true, at: Date.now() }); // groups: this server pushes group posts, ticks and typing
+      } catch (e) { log.error?.("[realtime] hello", e); socket.emit("hello", { unread: null, groups: true, at: Date.now() }); }
     })();
   });
 
@@ -341,6 +381,24 @@ export function createRealtime({ db, secret, origins = [], log = console, graceM
           if (delivered) io.to(room(fromId)).emit("delivered", { by: nm.get(toId), upTo: Number(m.id) });
           sendChatPush(db, c.id, Number(m.id)).catch((error) => log.error?.("[chat push]", error));
         }
+      } else if (e?.type === "gmsg" || e?.type === "gdel") {
+        if (!isGroup(e.kind, e.groupId) || !num(e.id)) return done(400, { error: "bad event" });
+        audiences.delete(e.kind + ":" + e.groupId);
+        const post = await groups.postFor(db, e.kind, e.groupId, e.id);
+        if (post) {
+          const to = await reachable(await groups.audience(db, e.kind, e.groupId), post.senderId), group = { kind: e.kind, id: e.groupId };
+          if (e.type === "gdel") toPlayers(to, "gdel", { ...group, messageId: e.id });
+          else {
+            const others = to.filter((id) => id !== post.senderId);
+            await groups.deliveredTo(db, e.kind, e.groupId, others, e.id);
+            toPlayers(others, "gmsg", { ...group, msg: { ...post.msg, mine: false } });
+            if (isOnline(post.senderId)) { toPlayers([post.senderId], "gmsg", { ...group, msg: { ...post.msg, mine: true } }); if (others.length) toPlayers([post.senderId], "gtick", group); }
+          }
+        }
+      } else if (e?.type === "gtick") {
+        if (!isGroup(e.kind, e.groupId) || !num(e.upTo) || !Number.isSafeInteger(e.after) || e.after < 0 || typeof e.byId !== "string") return done(400, { error: "bad event" });
+        const senders = (await groups.sendersBetween(db, e.kind, e.groupId, e.after, e.upTo)).filter((id) => id !== e.byId);
+        toPlayers(await reachable(senders, e.byId), "gtick", { kind: e.kind, id: e.groupId });
       } else if (e?.type === "delete") {
         if (!num(e.chat) || !num(e.id) || !["me", "everyone"].includes(e.mode) || typeof e.actorId !== "string" || typeof e.peerId !== "string") return done(400, { error: "bad event" });
         const event = { chat: e.chat, id: e.id, mode: e.mode };
