@@ -10,6 +10,7 @@ import { buildFurniture } from "./furnitureModels.js";
 import { nightLevel } from "./daylight.js";
 import { indoorFillIntensity } from "../lib/homeCamera.js";
 import { createOccluder } from "./occlusion.js";
+import { buildInterior } from "./interiorBuild.js";
 import { tree } from "./trees.js";
 import { makeVehicle } from "./vehicles.js";
 import { ROAD_TOP } from "./roadsurface.js";
@@ -30,7 +31,7 @@ const LAWN_Y = -0.3;      // an outdoor piece stands this far down from the floo
  * `activeId` is the vehicle the trip itself draws and drives (the others are parked here as scenery with a solid body).
  * Returns null when there is no free lot, else { site, lot, portal, B, drivable, activeSlot, update(dt, x, z), dispose() }.
  */
-export function createHomeCompound({ parent, svc, room, items = [], vehicles = [], anchor, seed = "", activeId = null, interior = false }) {
+export function createHomeCompound({ parent, svc, room, items = [], vehicles = [], anchor, seed = "", activeId = null, interior = false, low = false, onSound = null }) {
   const lot = homeLot(svc, room, anchor, seed); if (!lot) return null;
   const site = homeSite(room, items, vehicles, lot, { interior }), portal = homePortal(room, site), F = site.F;
   removeSiteCollision(svc.world); addSiteCollision(svc.world, site);
@@ -44,7 +45,7 @@ export function createHomeCompound({ parent, svc, room, items = [], vehicles = [
   const plot = buildPlot(room, { mat, tree, embedded: true }); frame.add(plot.group);
   const shell = buildHouseShell(room, WALL_H); frame.add(shell.group);
   // the walls behind the cladding: a solid house (nobody goes inside here; the door leads to the home screen), a shade inside the cladding so the two never fight
-  const W = room.w, D = room.d, indoor = [];
+  const W = room.w, D = room.d, indoor = []; let fin = null; // fin: the rooms' partitions, doors, floors and lamps (lib3d/interiorBuild.js)
   if (!interior) { const core = new THREE.Mesh(new THREE.BoxGeometry(W + WALL_T * 2 - 0.1, WALL_H, D + WALL_T * 2 - 0.1), mat("#2a2622", { roughness: 1 })); core.position.y = WALL_H / 2; frame.add(core); }
   else { // a house you can walk into: the inner faces of the four walls (a doorway in the front one) and the things that stand indoors
     const ent = entranceOf(room), wallM = mat("#dcd5c5", { roughness: 0.95 }), HW = HOLE_W / 2, DOOR_TOP = 2.32, T = 0.06;
@@ -56,6 +57,7 @@ export function createHomeCompound({ parent, svc, room, items = [], vehicles = [
       const along = k === "S" || k === "N" ? ent.cx : ent.cz, put = (lo, hi, y, h) => { if (hi - lo < 0.02) return; const c = (lo + hi) / 2; if (rot) panel(hi - lo, h, x, y, z + c, rot); else panel(hi - lo, h, x + c, y, z, rot); };
       put(-len / 2, along - HW, WALL_H / 2, WALL_H); put(along + HW, len / 2, WALL_H / 2, WALL_H); put(along - HW, along + HW, DOOR_TOP + (WALL_H - DOOR_TOP) / 2, WALL_H - DOOR_TOP);
     }
+    fin = buildInterior(THREE, room, { wallH: WALL_H, low, onSound }); interiorG.add(fin.group);
     // the things placed indoors, where the home screen puts them
     for (const it of items) {
       if (!it || it.placed === false || it.x == null || !ITEMS[it.key] || isOutside(room, it)) continue;
@@ -85,20 +87,21 @@ export function createHomeCompound({ parent, svc, room, items = [], vehicles = [
     const id = "park:" + s.id; svc.world.setBody(id, { x: s.x, z: s.z, hx: s.hx, hz: s.hz, hl: s.len / 2, hw: s.wid / 2 }); bodies.push(id);
   }
 
-  const doorAt = portal.door; let view = "chase", mix = 1, inNow = false;
+  const doorAt = portal.door; let doorOpen = false; let view = "chase", mix = 1, inNow = false;
   /** "chase": third person; the roof and the outer skin of the walls melt away while the person is inside. "cutaway": roof and outer skin are always off, so the whole inside can be seen. */
   const setView = (v) => { view = v === "cutaway" ? "cutaway" : "chase"; };
   // furniture standing between the chase camera and the person fades out (the compound is scaled, so the maths is done on world-space points on the person)
   const occluder = interior ? createOccluder(THREE) : null, v0 = new THREE.Vector3(), v1 = new THREE.Vector3(), spots = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
   function fadeFurniture(dt, px, pz, camPos) {
     if (!occluder) return;
-    const on = !!camPos && (inNow || view === "cutaway") && indoor.length > 0;
+    const on = !!camPos && (inNow || view === "cutaway") && (indoor.length > 0 || !!fin);
     if (on) {
       parent.updateMatrixWorld(true); frame.updateMatrixWorld(true);
       const floorY = frame.localToWorld(v0.set(0, 0, 0)).y, p0 = parent.localToWorld(v0.set(0, 0, 0)).y, metre = parent.localToWorld(v1.set(0, 1, 0)).y - p0; // one metre of the person's space, in world units
       [0.45, 1.05, 1.6].forEach((y, i) => parent.localToWorld(spots[i].set(px, y, pz)));
       occluder.update(dt, camPos, null, indoor, { floor: 0.16, points: spots, minTop: floorY + 0.45 * metre, slack: 0.4 * metre, enabled: true });
     } else occluder.update(dt, camPos ?? v0, null, indoor, { enabled: false });
+    if (fin) occluder.update(dt, camPos ?? v0, null, fin.partitions, on ? { floor: 0.22, points: spots, minTop: 0.9, slack: 0.3, enabled: true } : { enabled: false }); // a wall between the camera and the person fades, the rest of the house stays
   }
   function update(dt, px, pz, camPos = null) { // the front door opens as someone comes close to it, from either side
     const near = Math.min(1, Math.max(0, 1 - (Math.hypot(px - doorAt.x, pz - doorAt.z) / CELL_M - 0.9) / 1.9));
@@ -106,13 +109,16 @@ export function createHomeCompound({ parent, svc, room, items = [], vehicles = [
     const want = !interior ? 1 : view === "cutaway" ? 0 : inNow ? 0 : 1; mix += (want - mix) * (1 - Math.exp(-dt * 6));
     shell.update(dt, { mix: Math.abs(want - mix) < 0.01 ? want : mix, near });
     if (fill) fill.intensity = indoorFillIntensity(mix, nightLevel());
+    if (fin) { const [cx, cz] = site.toCell(px, pz); fin.update(dt, { cx, cz, night: nightLevel(), mix }); fin.setCeiling(view !== "cutaway"); }
+    // the front door's sounds: it swings open as you come to it and shuts again once you are clear
+    if (near > 0.35 && !doorOpen) { doorOpen = true; onSound?.({ type: "door", kind: "front-open" }); } else if (near < 0.05 && doorOpen) { doorOpen = false; onSound?.({ type: "door", kind: "front-close" }); }
     fadeFurniture(dt, px, pz, camPos);
   }
   function dispose() {
     for (const id of bodies) svc.world.removeBody(id);
     removeSiteCollision(svc.world);
     restoreDecor?.(); parent.remove(root); for (const c of cars) { parent.remove(c.root); c.dispose?.(); }
-    plot.group.traverse((o) => { if (!o.geometry?.userData?.shared) o.geometry?.dispose?.(); }); plot.release?.(); shell.dispose();
+    plot.group.traverse((o) => { if (!o.geometry?.userData?.shared) o.geometry?.dispose?.(); }); plot.release?.(); shell.dispose(); fin?.dispose();
     frame.traverse((o) => { if (o.parent && (outdoor.includes(o) || indoor.includes(o))) o.traverse((q) => { q.geometry?.dispose?.(); }); }); for (const m of mats) m.dispose();
   }
   /** The piece of furniture under a ray (a THREE.Raycaster already aimed), or null: { item, point }. Only things indoors can be picked. */

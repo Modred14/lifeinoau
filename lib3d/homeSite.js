@@ -6,6 +6,7 @@ import { CELL_M } from "./compoundUnits.js";
 import { compoundWorld, planParking, lotSignature } from "./compoundParking.js";
 import { lotFrame, lotShape } from "./homeLot.js";
 import { entranceOf, WALL_T as SHELL_T, HOLE_W } from "./houseShell.js";
+import { layoutOf, wallRuns } from "../lib/layouts.js";
 import { doorLink } from "./compoundWalk.js";
 import { sizeOf, isOutdoor } from "../lib/furniture.js";
 import { isOutside } from "../lib/room.js";
@@ -39,6 +40,8 @@ export function homeSite(room, items, vehicles, lot, { interior = false } = {}) 
       const c = axis === "x" ? gx : gz; // the doorway: a gap in the wall that has the front door
       if (axis === "x") { run(xa, za, c - half, zb); run(c + half, za, xb, zb); } else { run(xa, za, xb, c - half); run(xa, c + half, xb, zb); }
     }
+    // the walls between the rooms (lib/layouts.js: every line where two rooms meet, but not the doorways): solid for people, so no room can be crossed except through its door
+    { const Lp = layoutOf(room); if (Lp) for (const r of wallRuns(Lp).walls) run(r.x1, r.z1, r.x2, r.z2); }
     // what stands indoors is solid (rugs and other flat things are not), and the person goes round it
     for (const it of items ?? []) {
       if (!it || it.placed === false || it.x == null || !ITEMS[it.key] || ITEMS[it.key].flat || isOutdoor(it.key) || isOutside(room, it)) continue;

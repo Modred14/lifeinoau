@@ -42,6 +42,7 @@ import { createHomeActivity } from "./homeActivity.js";
 import { chooseSpot } from "../lib/homeActivities.js";
 import { createIndoorRouter } from "./homeRoute.js";
 import { WALK_R } from "./walker.js";
+import { stepSoundAt } from "../lib/homeFinish.js";
 
 let netCache = null;
 /** The road net for this campus data, built once (about a tenth of a second). */
@@ -124,7 +125,7 @@ export async function startTrip(env, o) {
   // ---- the player's own home compound, standing on its lot beside a real road: one world, so the door, the yard, the garage and the street need no loading between them ----
   let home = null, homeView = "chase";
   if (o.home) {
-    try { home = createHomeCompound({ parent: world, svc, room: o.home.room, items: o.home.items ?? [], vehicles: o.home.vehicles ?? [], anchor: fromP, seed: o.home.seed ?? "", activeId: o.home.activeId ?? null, interior: !!o.homeInterior }); } catch (e) { console.warn("home compound", e); home = null; }
+    try { home = createHomeCompound({ parent: world, svc, room: o.home.room, items: o.home.items ?? [], vehicles: o.home.vehicles ?? [], anchor: fromP, seed: o.home.seed ?? "", activeId: o.home.activeId ?? null, interior: !!o.homeInterior, low: densityFor() === DENSITY_LOW, onSound: (e) => audio?.homeSound?.(e) }); } catch (e) { console.warn("home compound", e); home = null; }
     if (home) { campus.clearScenery?.([compoundRing(o.home.room, home.lot)]); disposers.push(() => campus.clearScenery?.([])); }   // no tree or bush stands in the yard, the house or the driveway
     if (home) { disposers.push(() => home.dispose()); const e = home.portal.exit; plan = { ...plan, B: home.B, goal: { x: e.x, z: e.z }, start: { x: e.x, z: e.z } }; B = plan.B; }
   }
@@ -181,7 +182,7 @@ export async function startTrip(env, o) {
   // ---- the sound of the trip: engines, horns, traffic, the town (lib/audio/tripAudio.js). Loaded on its own so a sound problem can never stop a trip: without it the trip is silent but works. ----
   let audio = null;
   try { const { createTripAudio } = await import("../lib/audio/tripAudio.js"); audio = createTripAudio({ places: (data.places ?? []).filter((p) => p.x != null && !p.offmap).map((p) => ({ x: p.x, z: p.z, kind: p.kind })), low: densityFor() === DENSITY_LOW }); disposers.push(() => audio.dispose()); } catch (e) { console.warn("trip sound unavailable", e); }
-  let hornWas = false;
+  let hornWas = false; const sndPrev = { x: 0, z: 0 };
 
   mk("audio");
   // ---- the journey ----
@@ -398,7 +399,8 @@ export async function startTrip(env, o) {
     lastPhase = F.phase;
     // sound: where the listener is and which way the view faces, what you are riding or driving, who is near. The horn is the held HUD button / H key (input.horn).
     { const vv = inVehNow() ? flow.vehicle : null, who = vv ?? P, sp = vv ? (vv.v ?? 0) : WK.speed, hx = who.hx ?? 0, hz = who.hz ?? 1, horn = hornNow;
-      if (audio) audio.update(dt, { phase: F.phase, mode, carId: vehicle?.id ?? o.car ?? null, ego: flow.vehicle ?? null, own: flow.own ?? null, pos: { x: who.x, z: who.z, vx: hx * sp, vz: hz * sp }, fwd: f, horn, onDeck: ((flow.own ? flow.own.h : flow.vehicle?.y) ?? 0) > 2, sim: traffic.sim.vehicles, peds: traffic.sim.peds, remote: traffic.remoteVehicles });
+      const indoorsNow = !!(o.homeInterior && home?.inside), moved = Math.hypot(who.x - sndPrev.x, who.z - sndPrev.z); sndPrev.x = who.x; sndPrev.z = who.z;   // where the listener REALLY is: inside the walls of the house, from the position, not from the page or the route
+      if (audio) audio.update(dt, { indoors: indoorsNow, moved, run: !!inp.run, floor: indoorsNow ? stepSoundAt(o.home.room, o.home.items, ...home.site.toCell(who.x, who.z)) : null, actId: indoorsNow && act?.state?.stage === "active" ? act.state.id : null, phase: F.phase, mode, carId: vehicle?.id ?? o.car ?? null, ego: flow.vehicle ?? null, own: flow.own ?? null, pos: { x: who.x, z: who.z, vx: hx * sp, vz: hz * sp }, fwd: f, horn, onDeck: ((flow.own ? flow.own.h : flow.vehicle?.y) ?? 0) > 2, sim: traffic.sim.vehicles, peds: traffic.sim.peds, remote: traffic.remoteVehicles });
       else if (horn && !hornWas) playSound("horn");   // no trip sound (it failed to load): the old single beep
       hornWas = horn; }
     drawPerson(dt); drawVehicle(dt); drawVictim(dt); door?.open(F.doorK, F.hinge); bay.visible = driving() && !!plan.drop && !flow.free; if (bay.visible) bay.scale.set(1, 1, 1 + Math.sin(time * 3) * 0.02);
