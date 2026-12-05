@@ -10,6 +10,7 @@ import { garageLayout, garageWalkPath, garageVehicleSize, G } from "./garageLayo
 import { driveWorld, createDriver, onRoad } from "./garageDrive.js";
 import { createSkyRig } from "./daylightRig.js";
 import { attachVehicleKeys, driveAxes } from "./vehicleInput.js";
+import { entryGeometry, entryAt } from "./garageEntry.js";
 
 export function createHomeGarage(container, vehicles, options = {}) {
   const layout = garageLayout(vehicles), L = layout;
@@ -83,9 +84,11 @@ export function createHomeGarage(container, vehicles, options = {}) {
 
   const ground = new T.Plane(new T.Vector3(0, 1, 0), 0), hit = new T.Vector3(), ray = new T.Raycaster(), ndc = new T.Vector2(); let down = null;
   const aim = (e) => { const r = stage.renderer.domElement.getBoundingClientRect(); ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1); ray.setFromCamera(ndc, camera); };
+  let gait = "";
   let drive = null; // { id, item, driver, size, world }
+  let entry = null; // getting in (lib3d/garageEntry.js): { id, item, geo, phase: "walk" (to the door) | "seq" (door opens, steps in, sits, door shuts), t }
   const click = (e) => {
-    if (drive || !down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 8) return; aim(e); const list = [...carMeshes.values()], found = ray.intersectObjects(list.map((v) => v.vehicle.root), true)[0];
+    if (drive || entry || !down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 8) return; aim(e); const list = [...carMeshes.values()], found = ray.intersectObjects(list.map((v) => v.vehicle.root), true)[0];
     if (found) { let node = found.object; while (node && node.userData.garageId == null) node = node.parent; const id = node?.userData.garageId; const item = carMeshes.get(String(id)); if (item) { selected = item.id; options.onSelect?.(item.id); path = garageWalkPath(player.position, { x: item.x, z: item.z + G.PITCH / 2 }, layout).slice(1); } return; }
     if (ray.ray.intersectPlane(ground, hit)) path = garageWalkPath(player.position, { x: hit.x, z: hit.z }, layout).slice(1);
   };
@@ -107,12 +110,32 @@ export function createHomeGarage(container, vehicles, options = {}) {
     drive = { id: item.id, item, driver, size, world }; path = []; clearInput(); player.visible = false; stage.setManual(true); cam.ready = false; wasOnRoad = false; lastReport = ""; options.onDrive?.({ driving: true, speed: 0, onRoad: false, hit: null }); return true;
   }
   function stopDrive({ park = true } = {}) {
+    if (entry) { endEntry(); path = []; return; }   // still getting in (the server refused the car, or the player backed out): the door shuts and they are back on foot
     if (!drive) return; const { item } = drive; drive = null; clearInput();
     if (park) { item.vehicle.root.position.set(item.x, 0, item.z); item.vehicle.root.rotation.y = item.yaw; } // back into its bay: the player parks it; nothing else moves
     player.visible = true; player.position.set(L.start.x, 0, L.start.z); path = []; stage.setManual(false);
     controls.target.copy(home.target); camera.position.set(0, home.dist * 0.62, home.target.z + home.dist * 0.8); controls.update(); options.onDrive?.({ driving: false, speed: 0, onRoad: false, hit: null });
   }
-  let gait = "";
+  // ---- getting in: walk to the driver's door, it swings open, step in and sit, it shuts; only then does driving start (startDrive, below) ----
+  const followCamera = () => { const dx = player.position.x - controls.target.x, dz = player.position.z - controls.target.z; controls.target.x += dx; controls.target.z += dz; camera.position.x += dx; camera.position.z += dz; };
+  const sitGait = (want) => { if (!avatar || gait === want) return; gait = want; if (want === "sit" && !(avatar.has?.("sit") && avatar.play("sit", { fade: 0.2 }))) avatar.play("idle", { fade: 0.2 }); else if (want !== "sit") avatar.play(want, { fade: 0.15 }); };
+  function enterAndDrive(id) {
+    const item = carMeshes.get(String(id)); if (!item || drive || entry) return false;
+    const geo = entryGeometry(item, item.vehicle, driveWorld(layout, item.id));
+    if (!geo) return startDrive(id);   // no room to stand beside either door: start at once (the old behaviour), never stuck
+    entry = { id: item.id, item, geo, phase: "walk", t: 0 }; selected = item.id; path = garageWalkPath(player.position, geo.stand, layout).slice(1); options.onEnter?.({ entering: true }); return true;
+  }
+  function endEntry({ restore = true } = {}) {
+    if (!entry) return; const { item, geo } = entry; entry = null; item.vehicle.setDoor?.(geo.side, 0);
+    if (restore) { player.visible = true; if (avatar) avatar.root.position.y = 0; player.position.y = 0; }
+    options.onEnter?.({ entering: false });
+  }
+  function stepEntry(dt) {
+    if (entry.phase === "walk") return; // the ordinary path walk (below) brings the player to the stand point; it hands over here
+    entry.t += dt; const P = entryAt(entry.geo, entry.t), { item, geo } = entry;
+    player.position.set(P.x, P.y, P.z); player.rotation.y = P.yaw; item.vehicle.setDoor?.(geo.side, P.door); sitGait(P.seatK >= 0.5 ? "sit" : "idle"); followCamera();
+    if (P.done) { const id = entry.id; entry = null; options.onEnter?.({ entering: false }); item.vehicle.setDoor?.(geo.side, 0); player.position.y = 0; startDrive(id); }
+  }
   stage.onFrame((t, dt) => {
     if (avatar) avatar.update(t, dt);
     if (drive) {
@@ -125,6 +148,10 @@ export function createHomeGarage(container, vehicles, options = {}) {
       if (rep !== lastReport) { lastReport = rep; wasOnRoad = road; options.onDrive?.({ driving: true, speed: kmh, onRoad: road, hit: S.hit, reverse: S.v < -0.2 }); }
       return;
     }
+    if (entry?.phase === "seq") { stepEntry(dt); return; }
+    if (entry && !path.length) { // reached the stand point: face the door and begin (from where they really stand, so nothing jumps)
+      entry.geo = { ...entry.geo, stand: { x: player.position.x, z: player.position.z }, face: Math.atan2(entry.geo.door.x - player.position.x, entry.geo.door.z - player.position.z) }; entry.phase = "seq"; entry.t = 0; sitGait("idle"); return;
+    }
     if (!path.length) { if (avatar && gait !== "idle") { avatar.play("idle", { fade: 0.2 }); gait = "idle"; } return; }
     if (avatar && gait !== "walk") { avatar.play("walk", { fade: 0.15 }); gait = "walk"; }
     let left = Math.min(0.08, dt) * 2.2;
@@ -133,7 +160,7 @@ export function createHomeGarage(container, vehicles, options = {}) {
   });
   stage.onFrame(() => { if (drive) return; if (selected == null) { if (near !== null) { near = null; lastNear = ""; options.onNear?.(null); } return; } const item = carMeshes.get(String(selected)); if (!item) return; const d = Math.hypot(player.position.x - item.x, player.position.z - item.z), next = d <= 3.2 ? item.id : null; if (String(next) !== lastNear) { lastNear = String(next); near = next; options.onNear?.(next); } });
   return {
-    layout, select(id) { selected = id; }, startDrive, stopDrive, isDriving: () => !!drive,
+    layout, select(id) { selected = id; }, startDrive, enterAndDrive, stopDrive, isDriving: () => !!drive, isEntering: () => !!entry,
     setInput({ throttle, steer } = {}) { if (throttle != null) pad.throttle = Math.max(-1, Math.min(1, throttle)); if (steer != null) pad.steer = Math.max(-1, Math.min(1, steer)); },
     carState: () => (drive ? { ...drive.driver.state } : null),
     dispose() { alive = false; canvas.removeEventListener("pointerdown", pointerDown); canvas.removeEventListener("pointerup", pointerUp); vin.detach(); avatar?.dispose(); stage.dispose(); for (const m of disposed) m.dispose(); for (const m of carMeshes.values()) m.vehicle.dispose(); group.traverse((o) => { if (o.isMesh && !o.geometry?.userData?.shared) o.geometry?.dispose(); }); },

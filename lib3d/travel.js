@@ -7,6 +7,7 @@
 // (vehicles) and lib3d/collide.js (what is solid). This file draws it: the camera, the avatar, the vehicle models, the guide ribbon, the door, the mini map.
 // The fare is settled with the server in the background the moment the ride stops (o.onArrive); you do not wait for it to step out and walk. Everything you do is local and immediate;
 // what is sent to the server (lib/tripSync.js) never moves you. Metres everywhere inside; the world group scales them to scene units.
+import { createTakenStore } from "../lib/parkedTakenStore.js";
 import { drawTumble, endTumble } from "./tumbleDraw.js";
 import * as THREE from "three";
 import { S, EX } from "./campusReal.js";
@@ -192,11 +193,12 @@ export async function startTrip(env, o) {
   // The traffic draws every NPC car as one shared low-detail body with no doors and nobody at the wheel. The moment a car is taken, the flow asks for its real model: the same body, the same
   // paint (traffic gives each car a colour by its tint), with doors that open, built here, and the driver is drawn as a real character in the seat, then at the door, then running.
   const TRAFFIC_CAR = "camry-2014";
-  let stolen = null;   // { color } once the player has taken a car
-  const makeStolen = ({ tint }) => {
-    const color = CAR_COLORS[Math.floor((tint ?? 0) * CAR_COLORS.length) % CAR_COLORS.length], m = makeVehicle(TRAFFIC_CAR, color);
+  let stolen = null;   // { color, veh } once the player has taken a car: veh is the server's name for a car taken from another player ("pc:..."), else null (a traffic car is reported as "npc:" + its colour)
+  // The car the player takes: a traffic or parked car is the ordinary car in its paint; a car taken from another PLAYER is that player's model in that player's colour, as the server said it is.
+  const makeStolen = ({ tint, color: given, model: modelId, veh }) => {
+    const color = /^#[0-9a-fA-F]{6}$/.test(given ?? "") ? given : CAR_COLORS[Math.floor((tint ?? 0) * CAR_COLORS.length) % CAR_COLORS.length]; let m;   // (only a real #rrggbb: it is also what the server is told) try { m = makeVehicle(modelId || TRAFFIC_CAR, color); } catch { m = makeVehicle(TRAFFIC_CAR, color); }
     m.root.rotation.order = "YXZ"; m.root.visible = false; rigSuspension(m); world.add(m.root); disposers.push(() => { world.remove(m.root); if (m.dispose) m.dispose(); else m.root.traverse((x) => x.geometry?.dispose?.()); });
-    vehicle = m; mode = "car"; stolen = { color };
+    vehicle = m; mode = "car"; stolen = { color, veh: veh ?? null };
     return { len: m.length, wid: m.width, id: m.id, seat: m.seat, driver: m.driver, wheels: wheelContacts(m) };
   };
   let victimAv = null, victimLoading = false, victimK = 1, victimGait = "";
@@ -208,8 +210,25 @@ export async function startTrip(env, o) {
     victimAv = av ?? standIn(); victimAv.root.visible = false; world.add(victimAv.root); disposers.push(() => { world.remove(victimAv.root); victimAv.dispose?.(); });
   };
   const homeParked = () => { const d = vehicle && mode === "car" ? { len: vehicle.length, wid: vehicle.width } : { len: 4.5, wid: 1.85 }; if (o.spawn) return { ...(startPose ?? gateStand(home.site)), ...d }; const a = home.activeSlot; return a ? { x: a.x, z: a.z, hx: a.hx, hz: a.hz, len: a.len, wid: a.wid } : null; };
-  const flow = createTripFlow({ svc, sim: traffic.sim }, { plan, enterable, makeStolen, dims: vehicle && mode === "car" ? { len: vehicle.length, wid: vehicle.width, id: vehicle.id, seat: vehicle.seat, driver: vehicle.driver, wheels: wheelContacts(vehicle) } : null, rnd: Math.random, free: !!o.free, spawn: o.spawn ?? null, onArrive: () => o.onArrive?.() ?? true, onEnter: () => o.onEnter?.(), holdEnter: () => !!o.holdEnter?.(), roam: o.roam ? (home ? home.portal : portalFor(svc, toP)) : null, roamPose: o.roam && !o.spawn ? startPose : null, autoEnter: !!o.autoEnter, otherCar: home ? (x, z) => nearestParkedSlot(home.site, x, z, 3.2, o.home?.activeId ?? null) : undefined, onEnterOther: home && o.onSwitchCar ? (slot, at) => o.onSwitchCar({ id: slot.id, pose: cellsPose(home.site, at), pinned: pinnedVehicles(home.site, o.home.room, o.home.vehicles ?? []) }) : undefined, onParked: home && o.onHomePark ? (p) => { const c = cellsPose(home.site, p); if (inLot(home.site, c)) o.onHomePark(c); } : undefined, drivable: home?.drivable ?? null, parked: home ? homeParked() : (mode === "car" && !plan.driven ? o.parked ?? null : null), onCarLeft: home ? undefined : (pose, info) => o.onCarLeft?.(pose, { ...info, placeId: curTo }), onEnd: (why) => { if (alive) o.onEnd?.(why); }, onNotice: (m) => o.onNotice?.(m) });
+  // the cars other real players are in, as the flow needs them to offer "Open Car": where each is drawn, which way it points, how fast it goes (the page names the car; the server decides if it can be taken)
+  const othersOf = () => traffic.remoteVehicles().filter((q) => q.kind === "car").map((q) => ({ id: "pl" + q.rid, short: q.rid, role: "player", kind: "car", x: q.x, z: q.z, hx: Math.sin(q.h), hz: Math.cos(q.h), len: q.len ?? KINDS.car.len, wid: q.wid ?? KINDS.car.wid, v: q.v, y: 0, tint: 0, color: q.carColor, car: q.car }));
+  const flow = createTripFlow({ svc, sim: traffic.sim }, { plan, enterable, makeStolen, others: othersOf, claimPlayerCar: (t) => o.claimPlayerCar?.(t), onPlayerCarTaken: (t) => traffic.hideRemote(t.short), parkedTaken: createTakenStore({ seed: 1 }),   /* parked cars taken stay gone across reloads (for six hours) */ dims: vehicle && mode === "car" ? { len: vehicle.length, wid: vehicle.width, id: vehicle.id, seat: vehicle.seat, driver: vehicle.driver, wheels: wheelContacts(vehicle) } : null, rnd: Math.random, free: !!o.free, spawn: o.spawn ?? null, onArrive: () => o.onArrive?.() ?? true, onEnter: () => o.onEnter?.(), holdEnter: () => !!o.holdEnter?.(), roam: o.roam ? (home ? home.portal : portalFor(svc, toP)) : null, roamPose: o.roam && !o.spawn ? startPose : null, autoEnter: !!o.autoEnter, otherCar: home ? (x, z) => nearestParkedSlot(home.site, x, z, 3.2, o.home?.activeId ?? null) : undefined, onEnterOther: home && o.onSwitchCar ? (slot, at) => o.onSwitchCar({ id: slot.id, pose: cellsPose(home.site, at), pinned: pinnedVehicles(home.site, o.home.room, o.home.vehicles ?? []) }) : undefined, onParked: home && o.onHomePark ? (p) => { const c = cellsPose(home.site, p); if (inLot(home.site, c)) o.onHomePark(c); } : undefined, drivable: home?.drivable ?? null, parked: home ? homeParked() : (mode === "car" && !plan.driven ? o.parked ?? null : null), onCarLeft: home ? undefined : (pose, info) => o.onCarLeft?.(pose, { ...info, placeId: curTo }), onEnd: (why) => { if (alive) o.onEnd?.(why); }, onNotice: (m) => o.onNotice?.(m) });
   disposers.push(() => flow.dispose()); setBay();
+  // ---- empty cars parked at the roadside (lib3d/parkedCars.js) ----
+  // The flow says which are near the player (flow.parked): each is drawn as the real car model, with doors, nose the way the traffic beside it flows. The moment one is taken the flow drops it
+  // from that list and it is removed here, where the taken car's own model (makeStolen) already stands, in the same place. At most two are built a frame, so walking into a street never stalls.
+  const parkedMeshes = new Map(), groundAt = {};
+  const dropParked = (id) => { const m = parkedMeshes.get(id); if (!m) return; world.remove(m.root); if (m.dispose) m.dispose(); else m.root.traverse((x) => x.geometry?.dispose?.()); parkedMeshes.delete(id); };
+  const updateParked = () => {
+    const near = flow.parked; let built = 0;
+    if (parkedMeshes.size && (near.length !== parkedMeshes.size || near.some((c) => !parkedMeshes.has(c.id)))) { const want = new Set(near.map((c) => c.id)); for (const id of [...parkedMeshes.keys()]) if (!want.has(id)) dropParked(id); }
+    for (const c of near) {
+      if (parkedMeshes.has(c.id) || built >= 2) continue; built++;
+      const m = makeVehicle(TRAFFIC_CAR, CAR_COLORS[Math.floor(c.tint * CAR_COLORS.length) % CAR_COLORS.length]), h = svc.graph.surfaceAt(c.x, c.z, groundAt).h;
+      m.root.rotation.order = "YXZ"; m.root.position.set(c.x, Number.isFinite(h) ? h : 0, c.z); m.root.rotation.y = Math.atan2(c.hx, c.hz); rigSuspension(m); world.add(m.root); parkedMeshes.set(c.id, m);
+    }
+  };
+  disposers.push(() => { for (const id of [...parkedMeshes.keys()]) dropParked(id); });
   const P = flow.person, F = flow.state, WK = flow.walker;
   let camYaw = Math.atan2(-(plan.start.x - (plan.doorIn?.x ?? plan.goal.x)), -(plan.start.z - (plan.doorIn?.z ?? plan.goal.z))), userYaw = 0, userPitch = 0, userAt = -9, time = 0, hornT = 0, lastState = 0, camBack = CAM.walk.back, zoomW = 1, zoomV = 1, leadX = 0, leadZ = 0;
   camPt.x = P.x; camPt.z = P.z; WK.hx = Math.sin(camYaw + Math.PI); WK.hz = Math.cos(camYaw + Math.PI);
@@ -316,7 +335,7 @@ export async function startTrip(env, o) {
   let fanK = 0, lastVx = null, lastVz = null, lastYaw = null, lastSpeed = null, steerShown = 0;
   vehicle?.root && (vehicle.root.rotation.order = "YXZ");
   function drawVehicle(dt) {
-    if (!vehicle) return; const v = flow.vehicle; vehicle.root.visible = !!v && !(flow.hero?.done);
+    if (!vehicle) return; const v = flow.vehicle; vehicle.root.visible = !!v && !(flow.hero?.done) && !F.carLost;
     if (!v) return;
     const own = !!flow.own, yaw = own ? v.ang : v.yaw ?? yawOf2(v.hx, v.hz), moved = lastVx == null ? 0 : Math.hypot(v.x - lastVx, v.z - lastVz); lastVx = v.x; lastVz = v.z;
     const road = own ? v.road : null;
@@ -386,6 +405,7 @@ export async function startTrip(env, o) {
     // what the person is asking for: a direction in the world from the stick / keys and where the camera looks (the same for walking and for steering the car)
     const inp = read(dt), viewYaw = camYaw + (inVehNow() ? userYaw : 0), f = { x: Math.sin(viewYaw + Math.PI), z: Math.cos(viewYaw + Math.PI) }, // the stick is relative to the view the player SEES
        r = { x: -f.z, z: f.x }, ax = (inp.fwd - inp.back) * f.x + inp.right * r.x, az = (inp.fwd - inp.back) * f.z + inp.right * r.z, m = Math.min(1, Math.hypot(ax, az));
+    updateParked();
     traffic.update(dt);
     let ax2 = ax, az2 = az, m2 = m;
     if (act) { // the person is walking to, or doing, something at home: steering ignores the stick unless it is a real push (which gets them up / stops the walk), and a sleeper is only woken by the page
@@ -419,7 +439,7 @@ export async function startTrip(env, o) {
 
   const api = {
     traffic, get plan() { return plan; }, get to() { return curTo; }, retarget, setLook,
-    tagView: () => { camM.x = cam.position.x / S; camM.y = cam.position.y / S; camM.z = cam.position.z / S; return { me: { x: P.x, z: P.z }, cam: camM, occluded: (it) => sightBlocked(svc.world, heights, camM, it, it.bid) }; }, setTravellers: (l) => traffic.setTravellers(l), pos: () => { const inV = !!flow.vehicle && ["ride", "drive", "paying"].includes(F.phase), p = inV ? flow.vehicle : P; return { x: p.x, z: p.z, h: Math.atan2(p.hx, p.hz), mode: inV ? mode : "trek", veh: inV && stolen ? "npc:" + stolen.color : "" }; }, route: () => gd, cancel: () => flow.cancel(),
+    tagView: () => { camM.x = cam.position.x / S; camM.y = cam.position.y / S; camM.z = cam.position.z / S; return { me: { x: P.x, z: P.z }, cam: camM, occluded: (it) => sightBlocked(svc.world, heights, camM, it, it.bid) }; }, setTravellers: (l) => traffic.setTravellers(l), loseCar: (i) => flow.loseCar(i), pos: () => { const inV = !!flow.vehicle && ["ride", "drive", "paying"].includes(F.phase), p = inV ? flow.vehicle : P; return { x: p.x, z: p.z, h: Math.atan2(p.hx, p.hz), mode: inV ? mode : "trek", veh: inV && stolen ? (stolen.veh ?? "npc:" + stolen.color) : "" }; }, route: () => gd, cancel: () => flow.cancel(),
     /** Walk out of the building the trip went into, through its own door onto its own exit spot (lib3d/buildingPortals.js); the world, traffic and trip carry on. { ok } or { ok: false, reason } */
     exitBuilding() { if (!alive) return { ok: false, reason: "phase" }; const pl = resolvePlace(data, curTo); return flow.exitBuilding(pl ? portalFor(svc, pl) : null); },
     /** The home's view: "chase" (third person) or "cutaway" (from above, roof off). Only for a trip that has a home compound. */

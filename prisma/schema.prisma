@@ -97,6 +97,8 @@ model Character {
   tripAt             DateTime? // last position ping; the player counts as on the road for a few seconds after
   tripVeh            String         @default("") // "npc:#rrggbb" while the player is driving a car taken from a traffic driver (lib3d/carjack.js); "" otherwise
   tripSeq            Float? // the sender's counter of the newest road report stored (or trip end): an older report never overwrites a newer one
+  tripJackedBy       String         @default("") // id of the player who took this player's car off them on the road (lib/travelService.js carjackPlayer); "" otherwise. Set by ONE atomic update, so only one thief can win; cleared when the victim is told
+  tripJackAt         DateTime? // when it happened (the victim is told only if it is recent)
   // 0-100 stats, clamped in the engine
   health             Int            @default(80)
   energy             Int            @default(90)

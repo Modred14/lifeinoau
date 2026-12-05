@@ -11,30 +11,30 @@ import "./home-garage.css";
 
 /** Player-specific garage. /api/rides scopes ownership to the signed-in character. */
 export default function HomeGarage({ character, onBack }) {
-  const router = useRouter(), canvas = useRef(null), scene = useRef(null), [rides, setRides] = useState(null), [error, setError] = useState(""), [selected, setSelected] = useState(null), [near, setNear] = useState(null), [busy, setBusy] = useState(false), [drv, setDrv] = useState(null); // drv: null, or { speed, onRoad, hit, reverse } while the player is driving
+  const router = useRouter(), canvas = useRef(null), scene = useRef(null), [rides, setRides] = useState(null), [error, setError] = useState(""), [selected, setSelected] = useState(null), [near, setNear] = useState(null), [busy, setBusy] = useState(false), [drv, setDrv] = useState(null), [entering, setEntering] = useState(false); // drv: null, or { speed, onRoad, hit, reverse } while the player is driving
   const load = useCallback(async () => { const r = await call("/api/rides"); if (r.failed) { setError(r.error || "Your vehicles could not load."); return; } setError(""); setRides(r); }, []);
   useEffect(() => { void load(); const t = setInterval(() => { if (!document.hidden) void load(); }, 10000), focus = () => void load(), refresh = () => void load(); window.addEventListener("focus", focus); window.addEventListener("game:refresh", refresh); return () => { clearInterval(t); window.removeEventListener("focus", focus); window.removeEventListener("game:refresh", refresh); }; }, [load]);
   const vehicles = useMemo(() => { if (!rides) return []; const cars = rides.owned.map((o) => { const c = rides.cars.find((x) => x.id === o.modelId); return c ? { ...c, id: c.id, modelId: c.id, color: o.color } : null; }).filter(Boolean); if (rides.family) cars.unshift({ id: "family-car", modelId: "", name: "Family car", year: "", body: "Sedan", color: "#263647", family: true }); return cars; }, [rides]);
   const vehicleKey = vehicles.map((v) => `${v.id}:${v.color}`).join("|");
   useEffect(() => { if (!rides || !canvas.current) return; let alive = true, current = null;
     import("../lib3d/homeGarage.js").then(({ createHomeGarage }) => { if (!alive) return; current = createHomeGarage(canvas.current, vehicles, { look: character?.look, gender: character?.gender,
-      onSelect: (id) => setSelected(id), onNear: (id) => setNear(id), onDrive: (d) => setDrv(d.driving ? d : null) }); scene.current = current; }).catch((e) => { console.error("garage scene unavailable", e); if (alive) setError("The 3D garage could not start on this device."); });
+      onSelect: (id) => setSelected(id), onNear: (id) => setNear(id), onDrive: (d) => setDrv(d.driving ? d : null), onEnter: (d) => setEntering(!!d.entering) }); scene.current = current; }).catch((e) => { console.error("garage scene unavailable", e); if (alive) setError("The 3D garage could not start on this device."); });
     return () => { alive = false; scene.current = null; current?.dispose(); };
   }, [vehicleKey, character?.look, character?.gender]); // rebuild only when ownership or paint changes
   const car = vehicles.find((v) => String(v.id) === String(selected)) ?? null;
   // The car pulls out of the garage the moment the player taps (local, immediate). "This is my active vehicle" is told to the server in the background:
   // if the server refuses (not yours, a stale list), the car is parked again, the screen goes back to what it was, and the reason is shown.
   async function drive() {
-    if (!car || busy || drv || near == null || String(near) !== String(car.id)) return;
-    const chosen = car, started = !!scene.current?.startDrive(chosen.id);
-    if (started) setDrv({ speed: 0, onRoad: false, hit: null }); else setBusy(true);   // no driveway to roll down: fall back to waiting for the answer
+    if (!car || busy || drv || entering || near == null || String(near) !== String(car.id)) return;
+    const chosen = car, started = !!scene.current?.enterAndDrive(chosen.id);   // walks to the door, opens it, gets in and shuts it; the scene reports driving (onDrive) when the player has the wheel
+    if (!started) setBusy(true);   // no driveway to roll down: fall back to waiting for the answer
     const patch = (x) => x ? { ...x, character: { ...x.character, activeCar: chosen.modelId, activeCarColor: chosen.color } } : x;
     const id = game.push(patch);
     const r = await call("/api/rides", { action: "use", modelId: chosen.modelId });
     if (!started) setBusy(false);
     if (r.failed) {
       game.rollback(id); game.scheduleRefresh();
-      if (started) { scene.current?.stopDrive({ park: true }); setDrv(null); setSelected(null); setNear(null); }
+      if (started) { scene.current?.stopDrive({ park: true }); setDrv(null); setEntering(false); setSelected(null); setNear(null); }
       return toast.error(r.error || "That vehicle could not be selected.");
     }
     game.done(id); game.scheduleRefresh();
@@ -54,7 +54,7 @@ export default function HomeGarage({ character, onBack }) {
       <DrivePad setInput={(v) => scene.current?.setInput(v)} /></>}
     {car && !drv && <section className="hg-card" aria-live="polite"><button className="hg-x" type="button" aria-label="Close vehicle details" onClick={() => { setSelected(null); setNear(null); scene.current?.select(null); }}><Icon name="close" size={16} /></button>
       <span className="hg-eyebrow">{near != null && String(near) === String(car.id) ? "At your vehicle" : "Walking to vehicle"}</span><b>{car.name}</b><span className="hg-meta">{car.year ? `${car.year} · ${car.body}` : "Ready for your next trip"}</span>
-      <button type="button" className="hg-drive" onClick={drive} disabled={busy || near == null || String(near) !== String(car.id)}>{busy ? "Getting vehicle ready…" : near != null && String(near) === String(car.id) ? "Enter and drive" : "Walk closer to use"}<Icon name="right" size={16} /></button>
+      <button type="button" className="hg-drive" onClick={drive} disabled={busy || entering || near == null || String(near) !== String(car.id)}>{busy ? "Getting vehicle ready…" : entering ? "Getting in…" : near != null && String(near) === String(car.id) ? "Open Car" : "Walk closer to use"}<Icon name="right" size={16} /></button>
     </section>}
     {rides && !vehicles.length && !drv && <div className="hg-empty"><b>No vehicles parked yet</b><span>Buy a car from the Ride app and it will appear here.</span></div>}
   </div>;

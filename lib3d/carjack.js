@@ -8,17 +8,26 @@
 //      they never overlap. A player on the other side is walked round to it (tripflow "jackwalk").
 //   3. createVictim(): the driver's side of the story, over time: startled (hands up) as the door opens, resists for a moment, is pulled out through the door onto a clear spot, then
 //      runs away from the car. It moves only through free space (world.moveCircle), and always ends: it never stays in the car, never follows the car, never drives on.
+//   A PARKED car (lib3d/parkedCars.js: empty, at the roadside) is taken the same way, with nobody to pull out: the door opens and the player gets in.
+//   Another PLAYER's car (role "player", from the road reports) is taken the same way once the server agrees, but only while it stands still: nobody can brake it from here.
+//   A car that is still moving is offered too (within JACK.moveReach, up to JACK.stopSpeed): asking for it makes the car brake to a stop, and only then does the walk to the door begin.
 // The times are seconds since the door began to open.
 import { KINDS, toWorld } from "./trafficsim.js";
 import { WALK_R } from "./walker.js";
 
 export const JACK = {
   reach: 1.5,          // metres from the car's body at which "Steal Vehicle" is offered
-  maxSpeed: 1.6,       // the car must have slowed to this (m/s): you stand in front of it and it stops; a car at speed cannot be taken
+  maxSpeed: 1.6,       // at or below this (m/s) a car counts as stopped: the sequence (walk to the door, open it, pull the driver out) only starts once it is
+  stopSpeed: 14,       // a car faster than this (m/s, about 50 km/h) cannot be brought to a stop by someone standing by the road: it is not offered. Between the two it is offered, and the car is made to brake
+  moveReach: 3.2,      // metres from the body at which a MOVING car is offered (it is passing: there is no time to stand right against it)
+  stopTimeout: 7,      // a car that has not stopped this many seconds after the player asked for it is let go
   rearOffset: 0.85,    // the player stands this far behind the door line, the driver steps out ahead of it
   exitAhead: 0,        // extra metres ahead of the spot the exit finder chose (it already keeps clear of the player: see tripflow)
   startle: 0.6, resist: 1.5, pulled: 2.9,   // stage boundaries (s)
   fleeSecs: 7, fleeSpeed: 3.4,
+  claimTimeout: 8,     // a player's car: the server's answer to the claim must come within this many seconds (s), or the player lets go
+  playerDrift: 2.0,    // a player's car (drawn from reports every couple of seconds) may drift this far (m) while the player walks to its door before it counts as having driven off
+  parkedOpen: 0.9,     // an empty car: the door swings open this long (s) before the player steps in
   walkTimeout: 9,      // going round to the driver's door must not take longer than this (s)
   standTol: 0.55,      // arrived at the stand point
 };
@@ -34,21 +43,23 @@ export function jackSeat(car) { return at(car, KINDS.car.driver.x, KINDS.car.dri
 
 /** Can this simulated vehicle be taken at all (before asking where the player is)? */
 export function takeable(v) {
-  return !!v && v.role === "npc" && !v.custom && !v.done && !v.hw && v.kind === "car" && !!KINDS.car.driver && (v.y ?? 0) < 0.8 && Math.abs(v.v ?? 0) <= JACK.maxSpeed;
+  return !!v && (v.role === "npc" || v.role === "parked" || v.role === "player") && !v.taken && !v.custom && !v.done && !v.hw && v.kind === "car" && !!KINDS.car.driver && (v.y ?? 0) < 0.8 && Math.abs(v.v ?? 0) <= (v.role === "player" ? JACK.maxSpeed : JACK.stopSpeed);   // a real player's car cannot be braked from here: it can only be taken standing still
 }
+/** Is this car still going too fast for the sequence to start? It is then made to brake first (lib3d/tripflow.js "jackwalk"), and the sequence begins when it has stopped. */
+export const isMoving = (v) => Math.abs(v?.v ?? 0) > JACK.maxSpeed;
 
 /**
  * The car the player on foot at p = { x, z } can take now, or null: { veh, side, gap, stand }. `side` is +1 when the player is on the driver's (left) side of the car, -1 on the other.
  * The nearest one wins. `gap` is the distance (m) from the player to the car's body.
  */
 export function jackTarget(vehicles, p, opts = {}) {
-  const reach = opts.reach ?? JACK.reach; let best = null;
+  let best = null;
   for (const v of vehicles) {
     if (!takeable(v) || (opts.skip && opts.skip(v))) continue;
     if (Math.abs(v.x - p.x) > 8 || Math.abs(v.z - p.z) > 8) continue;
     const dx = p.x - v.x, dz = p.z - v.z, f = dx * v.hx + dz * v.hz, l = dx * v.hz - dz * v.hx, hl = v.len / 2, hw = v.wid / 2;
     const gap = Math.hypot(Math.max(0, Math.abs(f) - hl), Math.max(0, Math.abs(l) - hw));
-    if (gap > reach || (best && gap >= best.gap)) continue;
+    if (gap > (opts.reach ?? (isMoving(v) ? JACK.moveReach : JACK.reach)) || (best && gap >= best.gap)) continue;
     best = { veh: v, side: l >= 0 ? 1 : -1, gap, stand: jackStand(v) };
   }
   return best;

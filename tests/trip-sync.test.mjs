@@ -1,7 +1,7 @@
 // tests/trip-sync.test.mjs
 // The background trip sync (lib/tripSync.js) with a fake clock and a fake network, and the camera maths (lib3d/tripcam.js).
 import assert from "node:assert/strict";
-import { createTripSync } from "../lib/tripSync.js";
+import { createTripSync, poseFrom } from "../lib/tripSync.js";
 import { CAM, clampZoom, zoomByPinch, zoomByWheel, frame, clearBack, followBack } from "../lib3d/tripcam.js";
 
 // ---- a fake clock: timers run in order as time is advanced ----
@@ -111,5 +111,24 @@ const flush = tick;
   const sync = createTripSync({ ...c, getPose: () => ({ x: Math.random() * 50, z: 0, h: 0, mode: "bus" }), send: async (p) => { seqs.push(p.seq); return { ok: true }; }, fetchRoad: async () => ({ travellers: [] }), onTravellers() {}, clear: (seq) => { ended = seq; } });
   sync.start(); await c.advance(100); for (let i = 0; i < 4; i++) await c.advance(2100); sync.stop({ clear: true });
   assert.ok(seqs.length >= 2 && ended > Math.max(...seqs), "the clear carries a number above all reports: " + ended + " vs " + Math.max(...seqs));
+}
+
+// 9. a car that is not the player's own (taken from a traffic driver or from another player) is reported WITH its `veh`: without it the server reads "car" as the player's own car and refuses it
+//    for anyone who owns none (that is how a taken car could not be driven). And a player whose car was taken is told once, from the server's answer, and carries on as what they are now.
+{
+  const handlePos = { x: 5, z: 6, h: 1, mode: "car", veh: "npc:#c0392b" };
+  assert.deepEqual(poseFrom(handlePos, "trek"), { x: 5, z: 6, h: 1, mode: "car", veh: "npc:#c0392b" }, "the veh the trip handle names is in the report");
+  assert.deepEqual(poseFrom({ x: 1, z: 2, h: 0, mode: "car", veh: "" }, "trek"), { x: 1, z: 2, h: 0, mode: "car" }, "an own car has no veh at all (the report is as it always was)");
+  assert.equal(poseFrom({ x: 1, z: 2, h: 0 }, "keke").mode, "keke", "the trip's own mode stands in when the handle gives none");
+  assert.equal(poseFrom({ x: 1, z: 2, h: 0, mode: "car", veh: "pc:aaaaaaaa:camry-2014:#2c5aa0" }, "trek").veh, "pc:aaaaaaaa:camry-2014:#2c5aa0", "a car taken from a player is named too");
+  const c = clock(); let pose = { x: 0, z: 0, h: 0, mode: "trek", veh: "" }; const got = [], told = [];
+  const sync = createTripSync({ ...c, getPose: () => poseFrom(pose, "trek"), send: async (p) => { got.push({ ...p }); return p.mode === "car" && p.veh === "pc:aaaaaaaa:camry-2014:#2c5aa0" && got.filter((g) => g.veh).length === 2 ? { ok: true, jacked: { by: "Ada" } } : { ok: true }; },
+    fetchRoad: async () => ({ travellers: [] }), onTravellers() {}, onJacked: (j) => told.push(j) });
+  sync.start(); await c.advance(100); assert.equal(got.length, 1); assert.equal(got[0].veh, undefined, "on foot: no veh");
+  pose = { x: 1, z: 0, h: 0, mode: "car", veh: "pc:aaaaaaaa:camry-2014:#2c5aa0" }; await c.advance(2100); assert.equal(got.at(-1).veh, "pc:aaaaaaaa:camry-2014:#2c5aa0", "getting into a taken car sends its veh at once (a change of veh is a change)");
+  pose = { x: 2, z: 0, h: 0, mode: "car", veh: "pc:aaaaaaaa:camry-2014:#2c5aa0" }; await c.advance(2100);
+  assert.deepEqual(told, [{ by: "Ada" }], "the server's \"jacked\" answer is passed on, once");
+  const n = got.length; pose = { x: 2, z: 0, h: 0, mode: "trek", veh: "" }; await c.advance(2100); assert.ok(got.length > n && got.at(-1).mode === "trek" && got.at(-1).veh === undefined, "and the next report is what they are now: on foot, no car");
+  assert.equal(told.length, 1, "no second notice"); sync.stop();
 }
 console.log("trip sync + camera passed");

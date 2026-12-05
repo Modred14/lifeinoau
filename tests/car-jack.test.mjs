@@ -11,7 +11,7 @@ import { buildServices } from "../lib3d/worldsvc.js";
 import { planTrip } from "../lib3d/tripplan.js";
 import { createTripFlow } from "../lib3d/tripflow.js";
 import { createTrafficSim, KINDS, toWorld } from "../lib3d/trafficsim.js";
-import { JACK, jackTarget, jackStand, jackDoor, jackSeat, takeable, createVictim, jackStage } from "../lib3d/carjack.js";
+import { JACK, jackTarget, jackStand, jackDoor, jackSeat, takeable, isMoving, createVictim, jackStage } from "../lib3d/carjack.js";
 import { exitSpots } from "../lib3d/carexit.js";
 import { makeVehicle } from "../lib3d/vehicles.js";
 import { wheelContacts } from "../lib3d/vehiclepose.js";
@@ -28,7 +28,9 @@ const DT = 1 / 30, hyp = Math.hypot;
   ok("an ordinary stopped NPC car can be taken", takeable(car));
   ok("not a bus, a minibus or a keke (no driver seat the own-car physics can use)", ["bus", "minibus", "keke"].every((k) => !takeable({ ...car, kind: k })));
   ok("not the player's own car or a hired one (custom)", !takeable({ ...car, role: "hero", custom: true }) && !takeable({ ...car, custom: true }));
-  ok("not one that is moving", !takeable({ ...car, v: JACK.maxSpeed + 0.5 }) && takeable({ ...car, v: JACK.maxSpeed - 0.1 }));
+  ok("a car that is rolling can be taken too: it is made to stop first", takeable({ ...car, v: JACK.maxSpeed + 0.5 }) && takeable({ ...car, v: 8 }) && isMoving({ v: 8 }) && !isMoving({ v: JACK.maxSpeed - 0.1 }));
+  ok("not one too fast to be stopped from the roadside", !takeable({ ...car, v: JACK.stopSpeed + 0.5 }));
+  ok("a rolling car is offered within the wider reach, and only that far", jackTarget([{ ...car, v: 8 }], { x: 0.925 + 3, z: 0 })?.side === 1 && jackTarget([{ ...car, v: 8 }], { x: 0.925 + 4, z: 0 }) === null && jackTarget([car], { x: 0.925 + 3, z: 0 }) === null);
   ok("not one on the expressway or a ramp", !takeable({ ...car, hw: true }) && !takeable({ ...car, y: 5 }));
   // the car faces +z (hx 0, hz 1): its LEFT is +x (the driver's side), its right (the kerb side) is -x
   const left = jackTarget([car], { x: 1.7, z: 0 }), right = jackTarget([car], { x: -1.7, z: 0 });
@@ -59,7 +61,7 @@ function rig(side, extra = {}) {
   let follow = null;   // the traffic is simulated around the player, as the camera does in the game: a car far from them is despawned
   const sim = createTrafficSim({ graph: svc.graph, world, focus: () => follow?.walker ?? trekPlan.start, rnd }), made = [], notices = [];
   for (let i = 0; i < 90 * 30; i++) sim.update(DT);   // the traffic has been running for 90 s
-  const flow = createTripFlow({ svc, sim }, { plan: trekPlan, onEnter() {}, onEnd() {}, onNotice: (m) => notices.push(m), makeStolen: (info) => { made.push(info); return dims; }, ...extra }), S = flow.state;
+  const flow = createTripFlow({ svc, sim }, { plan: trekPlan, onEnter() {}, onEnd() {}, onNotice: (m) => notices.push(m), makeStolen: (info) => { made.push(info); return dims; }, noParked: true, ...extra }), S = flow.state;
   const tick = (inp = {}) => { flow.update(DT, inp); sim.update(DT); }, until = (cond, secs, inp = {}) => { for (let i = 0; i < secs * 30 && !cond(); i++) tick(typeof inp === "function" ? inp() : inp); return cond(); };
   follow = flow; until(() => S.phase === "trek", 10);
   for (const b of sim.vehicles) if (b.role === "npc") b.hold = true;   // the whole traffic stands still: nobody runs the player over while the sequence is measured
@@ -80,7 +82,7 @@ for (const side of [1, -1]) {
   const tag = side > 0 ? "[driver's side] " : "[far side] ";
   ok(tag + "the prompt is offered beside a stopped NPC car", S.canJack && S.jackSide === side);
   ok(tag + "not offered 6 m away", (() => { const p = flow.walker, keep = { x: p.x, z: p.z }; flow.walker.place(keep.x + 6 * pick.hx, keep.z + 6 * pick.hz); tick(); const c = S.canJack; flow.walker.place(keep.x, keep.z); tick(); return !c && S.canJack; })());
-  ok(tag + "not offered for a moving car", (() => { const v = pick.v; pick.hold = false; pick.v = 6; flow.update(0.0001, {}); const c = S.canJack; pick.v = v; pick.hold = true; return !c; })());
+  ok(tag + "a moving car is offered, one too fast to stop is not", (() => { const v = pick.v; pick.hold = false; pick.v = 6; flow.update(0.0001, {}); const c = S.canJack; pick.v = JACK.stopSpeed + 3; flow.update(0.0001, {}); const f = S.canJack; pick.v = v; pick.hold = true; return c && !f; })());
   const wasHeld = sim.vehicles.includes(pick);
   tick({ jack: true }); ok(tag + "pressing it starts the walk to the driver's door", S.phase === "jackwalk" && wasHeld && sim.vehicles.includes(pick));
   tick({ jack: true }); tick({ jack: true }); ok(tag + "pressing it again changes nothing (one take at a time)", S.phase === "jackwalk");
@@ -121,6 +123,49 @@ for (const side of [1, -1]) {
   ok(tag + "the driver is gone when it is over (never lingers)", (() => { for (let i = 0; i < 30 * 8; i++) tick(); return flow.victim === null; })());
   tick({ exit: true }); until(() => S.phase === "afoot", 20, { brake: 1 }); ok(tag + "can get out normally afterwards", S.phase === "afoot" || S.phase === "exit" || S.exiting);
   const outer = hyp(0, 0); R.flow.dispose(); ok(tag + "leaving removes the car from the world", !world.bodies.has("own"));
+}
+
+
+// a held car that is still rolling brakes to a full stop (it used to settle at a 0.5 m/s crawl, because the free-road term clamps the target speed at 0.5)
+{
+  const sim = createTrafficSim({ graph: svc.graph, world, focus: () => trekPlan.start, rnd });
+  for (let i = 0; i < 30 * 40; i++) sim.update(DT);
+  const f0 = trekPlan.start, c = sim.vehicles.filter((b) => b.role === "npc" && b.kind === "car" && b.v > 3 && !b.done).sort((a, b) => hyp(a.x - f0.x, a.z - f0.z) - hyp(b.x - f0.x, b.z - f0.z))[0] ?? null;
+  if (c) { c.v = 9; c.hold = true; let t = 0, peak = c.v, d0 = { x: c.x, z: c.z }; while (c.v > 0 && t < 10) { sim.update(DT); t += DT; peak = Math.max(peak, c.v); }
+    ok("a held car that was rolling comes to a complete stop", c.v === 0 && peak <= 9.01); ok("and in a sensible time and distance for 9 m/s", t < 5 && hyp(c.x - d0.x, c.z - d0.z) < 25);
+    const p = { x: c.x, z: c.z }; for (let i = 0; i < 60; i++) sim.update(DT); ok("and then stays stopped, no creeping", hyp(c.x - p.x, c.z - p.z) < 1e-6); }
+  else assert.fail("no rolling car was found to test braking on");
+}
+
+// ---------- 2b. a car that is MOVING: it brakes to a stop, then the ordinary sequence runs ----------
+for (const side of [1, -1]) {
+  const tag = side > 0 ? "[moving, driver's side] " : "[moving, far side] ", R = rig(side), { sim, flow, S, tick, until, pick } = R, id = pick.id;
+  pick.hold = false; pick.v = 8; flow.update(0.0001, {});
+  ok(tag + "a car rolling past at 8 m/s is offered", S.canJack && S.jackSide === side);
+  tick({ jack: true });
+  ok(tag + "asking for it makes it brake and the player wait (nothing is taken yet)", S.phase === "jackwalk" && S.jackStopping === true && pick.hold === true && !flow.own && R.made.length === 0);
+  let vPrev = pick.v, accelerated = false, dist = 0, last = { x: pick.x, z: pick.z }; const w0 = { x: flow.walker.x, z: flow.walker.z };
+  while (S.jackStopping && S.t < JACK.stopTimeout + 1) { tick(); if (pick.v > vPrev + 0.05) accelerated = true; vPrev = pick.v; dist += hyp(pick.x - last.x, pick.z - last.z); last = { x: pick.x, z: pick.z }; }
+  ok(tag + "it slowed down smoothly and stopped, never speeding up, within a sensible distance", !S.jackStopping && S.phase === "jackwalk" && !accelerated && pick.v <= JACK.maxSpeed && dist < 30);
+  ok(tag + "the player stood still while it was stopping", hyp(flow.walker.x - w0.x, flow.walker.z - w0.z) < 0.3);
+  until(() => S.phase === "jack", 14);
+  ok(tag + "the player walks to the driver's door and the take begins", S.phase === "jack" && !!flow.own && S.stolen && R.made.length === 1 && !sim.vehicles.some((b) => b.id === id));
+  ok(tag + "the driver is in the seat and the door opens as before", !!flow.victim && flow.victim.seated && S.vehDoorSide === 1);
+  until(() => S.phase === "drive", 20); ok(tag + "the player ends up at the wheel with control", S.phase === "drive" && S.seatK === 1 && S.vehDoorK === 0);
+  until(() => flow.victim === null, 12); ok(tag + "the driver is gone and never left in the car", flow.victim === null);
+  for (let i = 0; i < 45; i++) tick({ gas: 1 }); ok(tag + "drives away normally", flow.own.v > 3);
+  flow.dispose();
+}
+{ // it will not stop (the traffic ahead keeps it moving, or the stop is never reached): the player is let go
+  const R = rig(1), { sim, flow, S, tick, pick } = R; pick.hold = false; pick.v = 8; flow.update(0.0001, {}); tick({ jack: true });
+  for (let i = 0; i < 30 * (JACK.stopTimeout + 1); i++) { pick.v = 8; tick(); if (S.phase !== "jackwalk") break; }
+  ok("[no stop] a car that does not stop is let go, nothing is taken, the player is free", S.phase === "trek" && !flow.own && !S.stolen && pick.hold === false && R.made.length === 0 && R.notices.some((m) => /would not stop/i.test(m)));
+  flow.dispose();
+}
+{ // it drives off the map / is removed while stopping
+  const R = rig(1), { sim, flow, S, tick, pick } = R; pick.hold = false; pick.v = 8; flow.update(0.0001, {}); tick({ jack: true }); sim.remove(pick); tick();
+  ok("[gone] a car that vanishes while it is stopping ends the attempt cleanly", S.phase === "trek" && !flow.own && R.notices.some((m) => /drove off/i.test(m)));
+  flow.dispose();
 }
 
 // ---------- 3. things that go wrong ----------

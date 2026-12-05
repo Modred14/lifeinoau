@@ -366,6 +366,7 @@ export function createTrafficSim({ graph, world = null, focus = () => ({ x: 0, z
     if (a.stopLine != null) { const g = a.stopLine - front - 0.4; if (g < gap) { gap = g; vl = 0; s0 = 0.6; } }
     const endFront = (a.stopAt ?? (a.role === "hero" ? route.len : null)); if (endFront != null) { const g = endFront + a.len / 2 - front; if (g < gap) { gap = g; vl = 0; s0 = 0.25; } }
     let acc = idmAccel(a.v, v0, a.aMax, a.brake, gap, vl, s0);
+    if (a.hold && a.v >= 0.05) acc = Math.min(acc, -a.brake);   // a held car that is still rolling (the player has asked to take it) brakes to a stop at its own deceleration: the free-road term clamps the target speed at 0.5 m/s, so left to it the car would crawl on for ever
     if (a.hold && a.v < 0.05) { a.v = 0; acc = 0; }
     a.acc = acc;
     a.v = Math.max(0, a.v + acc * dt); let ds = a.v * dt;

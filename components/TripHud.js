@@ -39,7 +39,7 @@ export default function TripHud({ trip, placeName, st, input, miniRef, previewRe
   const m = (n) => (n >= 1000 ? (n / 1000).toFixed(1) + " km" : n + " m");
   const vname = trip.mode === "bus" ? "bus" : trip.mode === "keke" ? "keke" : "car";
   const doorLine = !doorOn ? "" : st.door === "closed" ? (st.canOpen ? "At the door" : "Walk up to the door") : st.door === "back" ? "Stepping back…" : st.door === "opening" ? "Opening the door…" : st.door === "closing" ? "Closing the door…" : "Door open: go in";
-  const line = doorLine ? `${doorLine}${placeName ? " · " + placeName : ""}` : st?.settling ? "Confirming your fare…" : steering ? (st?.exiting ? "Stopping the car…" : st?.free ? "Driving on the main road · tap a place name to go there" : `Drive to ${placeName}`) : phase === "afoot" ? `Walk to ${placeName}` : phase === "trek" ? `Walk to ${placeName}` : phase === "approach" ? `${st?.autoWalk ? "Walking" : "Walk"} to the ${vname}` : phase === "ride" ? `${vname[0].toUpperCase() + vname.slice(1)} to ${placeName}` : TEXT[phase] ?? "";
+  const line = doorLine ? `${doorLine}${placeName ? " · " + placeName : ""}` : st?.settling ? "Confirming your fare…" : steering ? (st?.exiting ? "Stopping the car…" : st?.free ? "Driving on the main road · tap a place name to go there" : `Drive to ${placeName}`) : phase === "afoot" ? `Walk to ${placeName}` : phase === "trek" ? `Walk to ${placeName}` : phase === "approach" ? `${st?.autoWalk ? "Walking" : "Walk"} to the ${vname}` : phase === "ride" ? `${vname[0].toUpperCase() + vname.slice(1)} to ${placeName}` : phase === "jackwalk" && st?.jackStopping ? "Stopping the car…" : TEXT[phase] ?? "";
   // how long is left: the same arithmetic as the estimate on the travel sheet, from where everything is right now
   const eta = st?.eta != null && phase !== "inside" && phase !== "door" ? fmtDuration(st.eta) : "";
   const showSpeed = st && ["drive", "ride"].includes(phase), gear = st?.gear || "D", stopped = (st?.speed ?? 0) < 1;
@@ -107,7 +107,7 @@ export default function TripHud({ trip, placeName, st, input, miniRef, previewRe
       )}
       {(phase === "trek" || phase === "roam") && st?.canJack && (
         <div className="th-act">
-          <button type="button" className="th-btn th-act-btn" data-sound="none" onClick={() => { input.jack = true; playSound("tap"); }}><Icon name="ride" size={20} weight="bold" /> {st.jackSide > 0 ? "Steal Vehicle" : "Take Vehicle (go round to the driver)"}</button>
+          <button type="button" className="th-btn th-act-btn" data-sound="none" onClick={() => { input.jack = true; playSound("tap"); }}><Icon name="ride" size={20} weight="bold" /> {st.jackSide > 0 ? "Open Car" : "Open Car (go round to the driver)"}</button>
         </div>
       )}
       {preview && (

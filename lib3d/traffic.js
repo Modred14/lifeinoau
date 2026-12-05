@@ -169,6 +169,7 @@ export function createTraffic({ parent, svc, focus, density = densityFor(), seed
       av.tick(clock, dt, dist, { hideAt: pedDraw }); }
     // real players: slide towards the latest reported spot (they report about every two seconds)
     for (const e of live.values()) {
+      if (e.hide) { e.root.visible = false; continue; }   // a car the player has taken: not drawn, and not a vehicle that can strike anyone, until that traveller is drawn as something else
       // another player on foot who has been hit by a vehicle (drawn here from what we can see of it: their own screen does the real thing and reports where they end up): thrown, sliding, lying, up again
       if (e.tumble) { const tb = e.tumble; stepTumble(tb, dt, svc.world, { ignore: tb.ign }); e.x = tb.x; e.z = tb.z; drawTumble(e.root, tb, 0.05); if (e.av && e.cur !== "idle" && e.av.play("idle", { fade: 0.1 })) e.cur = "idle"; e.av?.update(clock, dt); if (tb.phase === "done") { e.tumble = null; endTumble(e.root, e.h); } continue; }
       const k = Math.min(1, dt * 4), px = e.x, pz = e.z, ph = e.ph ?? e.h, age = Math.min(2.2, (performance.now() - (e.chAt ?? e.at)) / 1000), ex = e.tx + e.vx * age, ez = e.tz + e.vz * age; e.x += (ex - e.x) * k; e.z += (ez - e.z) * k; let dh = ((e.th - e.h + Math.PI * 3) % (Math.PI * 2)) - Math.PI; e.h += dh * k; if (e.model) poseRemote(e); else { e.root.position.set(e.x, 0.05, e.z); e.root.rotation.y = e.h; } const d = Math.hypot(e.x - px, e.z - pz);
@@ -183,6 +184,8 @@ export function createTraffic({ parent, svc, focus, density = densityFor(), seed
   }
   function dispose() { gone = true; for (const [id, e] of live) { tags?.remove(id); e.av?.dispose(); e.model?.dispose?.(); } for (const s of [...pools.keke, ...pools.bus, ...pools.minibus]) s.model.dispose?.(); for (const s of pedSlots) s.npc?.dispose(); sim.dispose?.(); group.traverse((o) => { if (o.userData.npcMesh || o.isSkinnedMesh || o.geometry?.userData?.shared) return; o.geometry?.dispose?.(); }); disposables.forEach((g) => { if (!g.userData?.shared) g.dispose(); }); bodies.dispose(); wheelsM.dispose(); parent.remove(group); }
   /** For the sound (lib/audio/tripAudio.js): the other real players' vehicles as plain { id, kind, car, x, z, v, h } (their own drawn position and speed). The computer-driven vehicles are read straight from `sim.vehicles`. */
-  function remoteVehicles() { const out = []; for (const [id, e] of live) if (e.model) out.push({ id: "r" + id, kind: e.kind, car: e.car, x: e.x, z: e.z, v: e.sp ?? 0, h: e.h }); return out; }
-  return { update, setTravellers, dispose, sim, remoteVehicles, peds: pedSlots /* read-only, for tests */ };
+  function remoteVehicles() { const out = []; for (const [id, e] of live) if (e.model && !e.hide) out.push({ id: "r" + id, rid: id, kind: e.kind, car: e.car, carColor: e.carColor, x: e.x, z: e.z, v: e.sp ?? 0, h: e.h, len: e.model.length, wid: e.model.width }); return out; }
+  /** Stop drawing one real player's vehicle: the player at this screen has just taken it (lib3d/tripflow.js). When that traveller is next reported as something else (on foot, say) it is drawn afresh. */
+  function hideRemote(id) { const e = live.get(id); if (e) { e.hide = true; e.root.visible = false; } }
+  return { update, setTravellers, dispose, sim, remoteVehicles, hideRemote, peds: pedSlots /* read-only, for tests */ };
 }

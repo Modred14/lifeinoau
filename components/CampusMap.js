@@ -10,7 +10,7 @@ import { occupancy } from "@/lib/occupancyClient";
 import { playSound } from "@/lib/sound";
 import { call } from "@/lib/client";
 import { selectTags } from "../lib3d/destinations.js";
-import { createTripSync } from "@/lib/tripSync";
+import { createTripSync, poseFrom } from "@/lib/tripSync";
 import { useGame } from "@/lib/gameStore";
 import { lookKey } from "@/lib/look.js";
 import { skyAt, minuteAt, overrideMinute, toCss } from "../lib3d/daylight.js";
@@ -123,6 +123,8 @@ export default function CampusMap({ youId = null, trip = null, tripInput = null,
         const { startTrip } = await import("../lib3d/travel.js"); if (dead) return; try { performance.mark("oau:trip-begin"); } catch {}
         box.current.dataset.trip = "1";
         handle = await startTrip({ stage: a.stage, campus: a.campus, light: a.light, data: a.data }, { ...trip, input: tripCb.current.tripInput ?? {}, miniCanvas: () => tripCb.current.getMini?.() ?? null, previewCanvas: () => tripCb.current.getPreview?.() ?? null,
+          // taking another player's car: the server decides (one thief wins; it is never retried, a second claim must not follow a first). The answer is { ok, veh, car, carColor, victim } or { ok: false, text }.
+          claimPlayerCar: async (t) => { const r = await call("/api/travel", { action: "carjack", target: t.short }, { timeout: 6000, retries: 0 }); return r?.failed || !r?.ok ? { ok: false, text: r?.aborted ? "" : r?.error || "You cannot take this car." } : r; },
           onState: (st) => { const on = st.mode === "trek" ? ["trek", "walk", "door", "roam"].includes(st.phase) : !!st.ownCar && ["drive", "afoot", "roam"].includes(st.phase); if (box.current) { if (on) box.current.dataset.tags = "1"; else delete box.current.dataset.tags; } /* inside a building the player is counted there (docs/BUILDING-OCCUPANCY.md), not also standing on the road: the road reports stop at the door and start again when they come out */ if (sync && (st.phase === "inside") !== wasIn) { wasIn = st.phase === "inside"; try { if (wasIn) sync.stop({ clear: true }); else sync.start(); } catch { /* best effort */ } } tripCb.current.onTripState?.(st); }, onNotice: (m) => tripCb.current.onTripNotice?.(m), onArrive: () => tripCb.current.onTripArrive?.() ?? true, onEnter: () => { entered = true; tripCb.current.onTripEnter?.(); }, holdEnter: () => tripCb.current.tripHoldEnter?.() ?? false, onEnd: end });
         try { performance.mark("oau:trip-ready"); } catch {} if (dead) { handle?.dispose(); return; } tripRef.current = handle; if (tripExit) tripExit.current = () => handle.exitBuilding(); if (tripApi) tripApi.current = handle; tripCb.current.onTripReady?.();   // the page walks the player out of the building through here: the world stays, nothing reloads
         if (!handle) return end("error");
@@ -130,7 +132,7 @@ export default function CampusMap({ youId = null, trip = null, tripInput = null,
         // immediate). lib/tripSync.js sends the latest pose only, never two requests at once, backs off when the connection is slow or down, and sends at once when it comes back.
         const quick = { timeout: 6000, retries: 0 };
         sync = createTripSync({
-          getPose: () => { const p = handle.pos(); return { x: p.x, z: p.z, h: p.h, mode: p.mode ?? trip.mode }; },   // what is moving: the vehicle while you are in it, otherwise just you on foot
+          getPose: () => poseFrom(handle.pos(), trip.mode),   // what is moving: the vehicle while you are in it, otherwise just you on foot
           send: (p, { signal }) => call("/api/travel", { action: "trip", x: p.x, z: p.z, h: p.h, mode: p.mode, ...(p.veh ? { veh: p.veh } : {}) }, { ...quick, signal }),
           fetchRoad: ({ signal }) => call("/api/travel?road=1", undefined, { ...quick, signal }),
           // the trip's end, with a report number above every report of this trip: a report that was still on its way can never put the player back on the road
@@ -138,6 +140,7 @@ export default function CampusMap({ youId = null, trip = null, tripInput = null,
           // the server will not have this player out on the road (custody, suspension): the trip stops here, and the page puts the player back where the server says they are
           onHalted: (r) => { if (dead) return; tripCb.current.onTripNotice?.(r?.error || "You cannot travel right now."); handle?.cancel(); },
           onTravellers: (list) => { if (!dead) handle?.setTravellers(list); },
+          onJacked: (j) => { if (!dead) handle?.loseCar?.(j); },   // another player took the car this player was driving: the trip gets them out of it (lib3d/tripflow.js loseCar)
           isOnline: () => typeof navigator === "undefined" || navigator.onLine !== false, isHidden: () => typeof document !== "undefined" && document.hidden,
         });
         const wake = () => sync?.nudge(), leave = () => { try { fetch("/api/travel", { method: "POST", keepalive: true, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "trip", seq: sync?.nextSeq?.() }) }); } catch { /* the server drops a silent traveller after a few seconds anyway */ } };
