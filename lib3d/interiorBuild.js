@@ -122,7 +122,7 @@ export function buildInterior(THREE, room, { wallH, low = false, wall = "#e6e0d2
       put(box(1, 0.03, PT + 0.06), M("#b9b4a6", { roughness: 0.4, metalness: 0.5 }), g, 0, 0.012, 0); // the threshold strip where one floor meets the next
       const hinge = new THREE.Group(); hinge.position.set(-DOOR_LEAF_W / 2, 0, 0); g.add(hinge);
       put(box(DOOR_LEAF_W, DOOR_H - 0.03, 0.05), doorM, hinge, DOOR_LEAF_W / 2, (DOOR_H - 0.03) / 2 + 0.02, 0, true);
-      for (const s of [-1, 1]) { put(handleGeo, brass, hinge, DOOR_LEAF_W - 0.14, 1.05, s * 0.05); put(roseGeo, brass, hinge, DOOR_LEAF_W - 0.07, 1.05, s * 0.03).rotation.x = Math.PI / 2; } // a lever handle and its rose on each face      group.add(own(g)); partitions.push(g); doors.push({ x: d.x, z: d.z, hinge, into, k: 0, want: 0, wasOpen: false });
+      for (const s of [-1, 1]) { put(handleGeo, brass, hinge, DOOR_LEAF_W - 0.14, 1.05, s * 0.05); put(roseGeo, brass, hinge, DOOR_LEAF_W - 0.07, 1.05, s * 0.03).rotation.x = Math.PI / 2; } // a lever handle and its rose on each face      group.add(own(g)); partitions.push(g); doors.push({ x: d.x, z: d.z, hinge, into, k: 0, want: 0, wasOpen: false, zones: [A?.id, B?.id] });
     }
   }
 
@@ -140,10 +140,12 @@ export function buildInterior(THREE, room, { wallH, low = false, wall = "#e6e0d2
   ceil.rotation.x = Math.PI / 2; ceil.position.y = wallH + 0.01; ceil.castShadow = true; ceil.name = "home-ceiling-shadow"; group.add(ceil);
 
   const nearest = (cx, cz, skip = -1) => { let best = -1, bd = 1e9; zones.forEach((z, i) => { if (i === skip) return; const d = Math.hypot(z.x - cx, z.z - cz); if (d < bd) { bd = d; best = i; } }); return best; };
+  let privateOn = false; const setPrivate = (on) => { privateOn = !!on; };
   function update(dt, { cx = 0, cz = 0, night = 0, mix = 0 } = {}) {
+    const here = L ? zoneAt(L, Math.floor(cx), Math.floor(cz)) : null, shut = privateOn && here && (here.kind === "bath" || here.kind === "toilet") ? here.id : null; // a shower or the toilet: the door of that room is shut for as long as it lasts
     const px = cx - W / 2, pz = cz - D / 2, inside = 1 - mix, e = 1 - Math.exp(-dt * 7);
     for (const d of doors) {
-      const dist = Math.hypot(d.x - cx, d.z - cz); d.want = d.want ? (dist < CLOSE_AT ? 1 : 0) : (dist < OPEN_AT ? 1 : 0);
+      const dist = Math.hypot(d.x - cx, d.z - cz); d.want = shut && d.zones.includes(shut) ? 0 : d.want ? (dist < CLOSE_AT ? 1 : 0) : (dist < OPEN_AT ? 1 : 0);
       if (d.want && !d.wasOpen) { d.wasOpen = true; if (dist < HEAR) onSound?.({ type: "door", kind: "open" }); }
       d.k += (d.want - d.k) * e;
       if (!d.want && d.wasOpen && d.k < 0.04) { d.wasOpen = false; if (dist < HEAR) onSound?.({ type: "door", kind: "close" }); }
@@ -154,5 +156,5 @@ export function buildInterior(THREE, room, { wallH, low = false, wall = "#e6e0d2
   }
   const setCeiling = (on) => { ceil.castShadow = !!on; };
   function dispose() { for (const m of mats) m.dispose(); for (const x of geos) x.dispose(); for (const t of texs) t.dispose(); group.removeFromParent(); }
-  return { group, partitions, doors, zones, update, setCeiling, dispose };
+  return { group, partitions, doors, zones, update, setCeiling, setPrivate, dispose };
 }

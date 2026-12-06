@@ -184,6 +184,7 @@ export async function startTrip(env, o) {
   let audio = null;
   try { const { createTripAudio } = await import("../lib/audio/tripAudio.js"); audio = createTripAudio({ places: (data.places ?? []).filter((p) => p.x != null && !p.offmap).map((p) => ({ x: p.x, z: p.z, kind: p.kind })), low: densityFor() === DENSITY_LOW }); disposers.push(() => audio.dispose()); } catch (e) { console.warn("trip sound unavailable", e); }
   let hornWas = false; const sndPrev = { x: 0, z: 0 };
+  let indoorCam = 0, homeNow = false; // the person is inside their house (set every frame from the position)
 
   mk("audio");
   // ---- the journey ----
@@ -314,9 +315,10 @@ export async function startTrip(env, o) {
     if (sk >= 0.5) { if (gait !== "sit") { gait = "sit"; if (!(avatar.has?.("sit") && avatar.play("sit"))) avatar.play("idle"); avatar.setSpeed?.(1); } }
     else {
       // the gait matches the speed: standing, a walk, or a run, played at the pace the feet really cover
-      const want = sp < 0.15 ? "idle" : sp < 3.4 ? "walk" : "run";
+      // with a margin each way, so slowing to a stop against a wall or a doorway never flickers between idle and walk, nor walk and run
+      const want = gait === "idle" ? (sp > 0.28 ? "walk" : "idle") : gait === "walk" ? (sp < 0.12 ? "idle" : sp > (homeNow ? 2.5 : 3.5) ? "run" : "walk") : (sp < 0.12 ? "idle" : sp < (homeNow ? 2.1 : 2.9) ? "walk" : "run");
       if (want !== gait) { gait = want; if (!(avatar.has?.(want) && avatar.play(want))) avatar.play(want === "idle" ? "idle" : "walk"); }
-      if (want !== "idle") avatar.setSpeed?.(Math.max(0.6, Math.min(3, sp / (want === "walk" ? 1.4 : 3.6)))); else avatar.setSpeed?.(1);
+      if (want !== "idle") avatar.setSpeed?.(Math.max(0.6, Math.min(3, sp / (want === "walk" ? 1.4 : homeNow ? 2.6 : 3.6)))); else avatar.setSpeed?.(1);
       if (avatar.walker) avatar.walker.pose((avatar.walker._p = (avatar.walker._p ?? 0) + sp * dt * 2.4), Math.min(1, sp / 1.2));
     }
   }
@@ -364,12 +366,16 @@ export async function startTrip(env, o) {
     if (inVeh && !pointer.active && time - userAt > 1.2) { userYaw *= Math.exp(-dt * 2.2); userPitch *= Math.exp(-dt * 1.4); }
     if (!inVeh) userYaw *= Math.exp(-dt * 6);
     const fw = frame({ inVeh: false, speed: 0, zoom: zoomW, pitch: userPitch }), fv = frame({ inVeh: true, speed: sp, zoom: zoomV, pitch: userPitch }), fr = { back: lerp(fw.back, fv.back, m), height: lerp(fw.height, fv.height, m), aim: lerp(fw.aim, fv.aim, m), fov: lerp(fw.fov, fv.fov, m) };
+    // inside the house the camera comes closer and higher (and back to the street framing as you step out, eased: never a cut), sized to the house so a small room is not all wall
+    indoorCam = ease(indoorCam, homeNow && !inVeh ? 1 : 0, 2.2, dt);
+    if (indoorCam > 0.001 && o.home?.room) { const rm = o.home.room, small = Math.min(rm.w, rm.d) * 0.9, back = Math.max(3.6, Math.min(5.2, small * 0.75)); fr.back = lerp(fr.back, Math.min(fr.back, back), indoorCam); fr.height = lerp(fr.height, Math.max(fr.height, 5.4), indoorCam); fr.aim = lerp(fr.aim, 1.1, indoorCam); }
     const cut = homeView === "cutaway" && !!home && !inVeh; if (cut) { fr.back = Math.min(fr.back, 4.5); fr.height = Math.max(fr.height, 12); fr.aim = 0.4; }   // the house seen from above, roof off: the whole inside in view
     const yaw = camYaw + userYaw, bx = Math.sin(yaw), bz = Math.cos(yaw);
     camPt.x = tgt.x; camPt.z = tgt.z;
     // a wall between the person and the camera (centre and either side, so corners too) pulls the camera in at once; it eases back out when the wall is gone
     vehH = ease(vehH, v && flow.own ? (v.h ?? 0) * m : 0, 5, dt);
-    camBack = followBack(camBack, clearBack(vehH > 2.5 || cut ? null : svc.world, tgt.x, tgt.z, bx, bz, fr.back), dt);   // high on the deck the walls below are not in the camera's way
+    const wantBack = clearBack(vehH > 2.5 || cut ? null : svc.world, tgt.x, tgt.z, bx, bz, fr.back, 0.7, homeNow ? 0.28 : 0.5);
+    camBack = homeNow && !inVeh ? (wantBack < camBack ? ease(camBack, wantBack, 7, dt) : ease(camBack, wantBack, 1.8, dt)) : followBack(camBack, wantBack, dt);   // indoors a wall pulls the camera in smoothly (and a doorway's jambs never make it flutter); it eases out slowly   // high on the deck the walls below are not in the camera's way
     const hgt = fr.height * (0.7 + 0.3 * Math.min(1, camBack / fr.back)), cx = tgt.x + bx * camBack, cz = tgt.z + bz * camBack, k = 1 - Math.exp(-dt * (time < 1.4 ? 3.2 : 12)), ky = 1 - Math.exp(-dt * (time < 1.4 ? 3.2 : 7));
     cam.position.x += (cx * S - cam.position.x) * k; cam.position.z += (cz * S - cam.position.z) * k; cam.position.y += ((hgt + vehH) * S - cam.position.y) * ky;
     // look a little ahead of a walking person, so where they are going stays in view; smoothed so a change of direction never snaps the view
@@ -415,6 +421,7 @@ export async function startTrip(env, o) {
     for (const ev of traffic.sim.takeEvents()) { if (Math.hypot(ev.x - camPt.x, ev.z - camPt.z) < 70) playSound(ev.kind === "launch" ? "crash" : ev.kind === "knockdown" ? "thump" : "bump"); try { o.onHit?.(ev); } catch { /* the page's handler must never stop the trip */ } }
     if (inp.stop) flow.stopAuto(); if (inp.door) flow.pressDoor(); if (inp.goIn) flow.enterNow();
     home?.update(dt, flow.walker.x, flow.walker.z, cam.position);
+    homeNow = !!(o.homeInterior && home?.inside); flow.walker.indoor = homeNow; home?.setPrivate?.(!!act?.state?.private && act.state.stage !== "walk");
     flow.update(dt, { dx: ax2, dz: az2, mag: m2, run: inp.run, gas: inp.gas, brake: inp.brake, steer: inp.steer, exit: inp.exit, enter: inp.enter, close: inp.close, fly: inp.fly, climb: inp.climb });
     lastPhase = F.phase;
     // sound: where the listener is and which way the view faces, what you are riding or driving, who is near. The horn is the held HUD button / H key (input.horn).

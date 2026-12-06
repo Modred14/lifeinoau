@@ -19,6 +19,7 @@ import { homeLot, compoundRing } from "./homeLot.js";
 import { homeSite, homePortal, homeBuilding, addSiteCollision, removeSiteCollision } from "./homeSite.js";
 import { ITEMS, sizeOf } from "../lib/furniture.js";
 import { isOutside } from "../lib/room.js";
+import { wallClearance } from "../lib/homeFinish.js";
 
 const inRing = (x, z, p) => { let c = false; for (let i = 0, j = p.length - 1; i < p.length; j = i++) if ((p[i][1] > z) !== (p[j][1] > z) && x < ((p[j][0] - p[i][0]) * (z - p[i][1])) / (p[j][1] - p[i][1]) + p[i][0]) c = !c; return c; };
 
@@ -62,7 +63,7 @@ export function createHomeCompound({ parent, svc, room, items = [], vehicles = [
     for (const it of items) {
       if (!it || it.placed === false || it.x == null || !ITEMS[it.key] || isOutside(room, it)) continue;
       const g = buildFurniture(it.key), [w, d] = sizeOf(it.key, it.rot ?? 0);
-      g.position.set(it.x + w / 2 - W / 2, 0, it.z + d / 2 - D / 2); g.rotation.y = (-(it.rot ?? 0) * Math.PI) / 2; g.userData.itemId = String(it.id); g.userData.item = it; indoor.push(g); interiorG.add(g);
+      const [nx, nz] = wallClearance(room, it); g.position.set(it.x + w / 2 - W / 2 + nx, 0, it.z + d / 2 - D / 2 + nz); g.rotation.y = (-(it.rot ?? 0) * Math.PI) / 2; g.userData.itemId = String(it.id); g.userData.item = it; indoor.push(g); interiorG.add(g);
     }
   }
   // the warm indoor fill: ONE light made with the compound (a light is never added or removed while playing, that recompiles every material); only its strength changes, 0 outside
@@ -124,5 +125,5 @@ export function createHomeCompound({ parent, svc, room, items = [], vehicles = [
   /** The piece of furniture under a ray (a THREE.Raycaster already aimed), or null: { item, point }. Only things indoors can be picked. */
   const pick = (ray) => { if (!indoor.length) return null; const hit = ray.intersectObjects(indoor, true)[0]; if (!hit) return null; let o = hit.object; while (o && !o.userData.item) o = o.parent; return o ? { item: o.userData.item, point: hit.point } : null; };
   const B = homeBuilding(site, portal);
-  return { pick, site, lot, portal, B, drivable: site.drivable, activeSlot, update, dispose, root, setView, get view() { return view; }, get inside() { return inNow; } };
+  return { setPrivate: (on) => fin?.setPrivate(on), pick, site, lot, portal, B, drivable: site.drivable, activeSlot, update, dispose, root, setView, get view() { return view; }, get inside() { return inNow; } };
 }

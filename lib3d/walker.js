@@ -98,6 +98,8 @@ function pointAt(p, s, out) { s = clamp(s, 0, p.len); let i = 1; while (i < p.pt
  * the player's own input always wins and a route resumes `resumeAfter` seconds after they let go. The walker does not know about animation: it reports
  * `speed` (m/s) and a facing, and the caller plays the matching clip.
  */
+/** Indoors a person moves like someone in a house: a gentler pace (about 1.6 m/s walking, 3.4 m/s hurrying), a softer start and stop. Set from the trip (`walker.indoor`) while the person is inside. */
+export const INDOOR_SPEED = 0.62, INDOOR_ACCEL = [13, 20];
 export class Walker {
   constructor(world, nav, { x = 0, z = 0, hx = 0, hz = 1, resumeAfter = 1.2 } = {}) {
     Object.assign(this, { world, nav, x, z, hx, hz, vx: 0, vz: 0, speed: 0, tumble: null, blocked: false, ignore: null, resumeAfter, manualAt: -99, time: 0, off: 0, path: null, ps: 0, goal: null, onDone: null, replans: 0, lastProg: 0, lastProgAt: 0, mode: "idle", failed: null, yieldToPlayer: false });
@@ -157,12 +159,14 @@ export class Walker {
     if (manual) { const l = Math.hypot(input.dx, input.dz) || 1; dx = input.dx / l; dz = input.dz / l; mag = Math.min(1, input.mag); this.manualAt = this.time; this.mode = "manual"; }
     else if (this.path && this.time - this.manualAt > this.resumeAfter) { const t = this._carrot(); if (t) { dx = t.dx; dz = t.dz; mag = t.mag; this.mode = "auto"; run = false; } }
     else if (!this.path) this.mode = "idle";
-    const vmax = (run ? WALK_SPEED.run : WALK_SPEED.walk) * mag, tx = dx * vmax, tz = dz * vmax;
+    const vmax = (run ? WALK_SPEED.run : WALK_SPEED.walk) * mag * (this.indoor ? INDOOR_SPEED : 1), tx = dx * vmax, tz = dz * vmax;
     // speed up and slow down at a steady rate (so a tap does not teleport and a release does not snap to a stop)
-    const ax = tx - this.vx, az = tz - this.vz, am = Math.hypot(ax, az), maxA = (mag > 0 ? 26 : 34) * dt; if (am > maxA) { this.vx += (ax / am) * maxA; this.vz += (az / am) * maxA; } else { this.vx = tx; this.vz = tz; }
+    const ax = tx - this.vx, az = tz - this.vz, am = Math.hypot(ax, az), maxA = (this.indoor ? (mag > 0 ? INDOOR_ACCEL[0] : INDOOR_ACCEL[1]) : (mag > 0 ? 26 : 34)) * dt; if (am > maxA) { this.vx += (ax / am) * maxA; this.vz += (az / am) * maxA; } else { this.vx = tx; this.vz = tz; }
     const r = this.world.moveCircle(this.x, this.z, this.vx * dt, this.vz * dt, WALK_R, { ignore: this.ignore }); this.x = r.x; this.z = r.z; this.blocked = r.hit;
     if (r.hit) { const d = this.vx * r.nx + this.vz * r.nz; if (d < 0) { this.vx -= d * r.nx; this.vz -= d * r.nz; } }
     this.speed = Math.hypot(this.vx, this.vz);
+    // pushing at a wall or a piece of furniture without getting anywhere: after a moment, step clear of whatever the person is overlapping (never a teleport to somewhere else)
+    if (this.indoor && r.hit && mag > 0 && this.speed < 0.25) { this.stuckT = (this.stuckT ?? 0) + dt; if (this.stuckT > 1.2) { this.stuckT = 0; const q = this.world.pushOut(this.x, this.z, WALK_R, { ignore: this.ignore }), m = Math.hypot(q.x - this.x, q.z - this.z); if (m > 0.03 && m < 0.6) { this.x = q.x; this.z = q.z; }/* only when really overlapping something (a piece moved onto them), never a nudge from a wall they merely stand against */ } } else this.stuckT = 0;
     // face where the person is trying to go (not where the wall pushed them), turning at a steady rate whatever the frame rate
     const fx = mag > 0 ? dx : this.speed > 0.4 ? this.vx / this.speed : 0, fz = mag > 0 ? dz : this.speed > 0.4 ? this.vz / this.speed : 0;
     if (fx || fz) { const want = Math.atan2(fx, fz), cur = Math.atan2(this.hx, this.hz); let d = ((want - cur + Math.PI * 3) % (Math.PI * 2)) - Math.PI; const a = cur + d * (1 - Math.exp(-14 * dt)); this.hx = Math.sin(a); this.hz = Math.cos(a); }
