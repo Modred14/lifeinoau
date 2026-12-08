@@ -5,8 +5,9 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
 }
 
 enum Gender {
@@ -33,7 +34,21 @@ model User {
   adultAckAt   DateTime   @default(now())
   role         String     @default("PLAYER") // PLAYER | ADMIN
   createdAt    DateTime   @default(now())
+  // Account standing, set only by an administrator (lib/adminModeration.js) and enforced on every request (lib/accountGate.js).
+  //   ACTIVE | SUSPENDED (until statusUntil, or until restored when that is empty) | DELETED (archived: the record, character and ledger are kept)
+  status       String     @default("ACTIVE")
+  statusReason String?
+  statusUntil  DateTime?
+  statusAt     DateTime?
+  statusBy     String? // the administrator who set it
+  lastLoginAt  DateTime?
+  lastActiveAt DateTime? // touched by any signed-in request, at most once every two minutes (lib/accountGate.js)
+  loginCount   Int        @default(0)
   character    Character?
+
+  @@index([status])
+  @@index([createdAt])
+  @@index([lastActiveAt])
 }
 
 model Faculty {
@@ -43,6 +58,7 @@ model Faculty {
   verified    Boolean      @default(false) // flip to true once checked against oauife.edu.ng
   departments Department[]
   characters  Character[]
+  group       FacultyGroup?
 }
 
 model Department {
@@ -70,11 +86,19 @@ model Character {
   placeAt            DateTime? // last time they were seen at placeId (the map pings it every minute)
   driverName         String         @default("") // the driver hired from the Hire app on the phone
   driverUntilWeek    Int            @default(0) // last game week the driver is paid for (0 = none)
+  activeCar          String         @default("") // the YK Autos car the player drives on the map (a lib/cars.js id); "" = none chosen (a Nepo's family car, or no car)
+  activeCarColor     String         @default("") // its paint
+  ownedCars          OwnedCar[]
+  wardrobe           WardrobeItem[] // clothes bought in the Offishall Store (lib/wardrobe.js); what is worn is Character.look.wear
   tripX              Float? // while on a trip: where the player is on the road (map metres), so other players can see them pass
   tripZ              Float?
   tripH              Float? // heading, radians
   tripMode           String         @default("")
   tripAt             DateTime? // last position ping; the player counts as on the road for a few seconds after
+  tripVeh            String         @default("") // "npc:#rrggbb" while the player is driving a car taken from a traffic driver (lib3d/carjack.js); "" otherwise
+  tripSeq            Float? // the sender's counter of the newest road report stored (or trip end): an older report never overwrites a newer one
+  tripJackedBy       String         @default("") // id of the player who took this player's car off them on the road (lib/travelService.js carjackPlayer); "" otherwise. Set by ONE atomic update, so only one thief can win; cleared when the victim is told
+  tripJackAt         DateTime? // when it happened (the victim is told only if it is recent)
   // 0-100 stats, clamped in the engine
   health             Int            @default(80)
   energy             Int            @default(90)
@@ -102,12 +126,14 @@ model Character {
   sessionStartWeek   Int            @default(1) // game week the current level began; sessions are 12 weeks
   failedSessions     Int            @default(0) // consecutive failed sessions (2 = academic withdrawal)
   graduated          Boolean        @default(false)
+  hideFromForbes     Boolean        @default(false) // left off the FORBES OAU board (set from the admin dashboard, see ForbesExclusion)
   graduatedWeek      Int?
   finalCgpaX100      Int?
   classification     String?
   dependents         Int            @default(0) // kept pregnancies: childcare is charged weekly
   campusLook         String?
   look               Json? // appearance choices, validated by lib/look.js
+  settings           Json? // the player's saved preferences (audio, gameplay, notifications, privacy, accessibility), validated by lib/settings.js; null = all defaults
   jobKey             String?
   jobXp              Int            @default(0)
   sleepingSince      DateTime? // set while the player is asleep in their bed; wake-up energy is computed from this on the server
@@ -124,11 +150,19 @@ model Character {
   inZ                Float?
   inFloor            Int            @default(0)
   inAt               DateTime?
+  // The club dance the player is doing (lib/danceStyles.js). A short lease the screen keeps renewing, so a closed tab never leaves a ghost dancing. Free; no money moves.
+  danceStyle         String?
+  danceUntil         DateTime?
   createdAt          DateTime       @default(now())
   user               User           @relation(fields: [userId], references: [id])
   faculty            Faculty        @relation(fields: [facultyId], references: [id])
   account            Account?
   notifications      Notification[]
+  voucherRedemptions VoucherRedemption[]
+  facultyMembership  FacultyGroupMember?
+  customMemberships  CustomGroupMember[]
+  customGroupAccess  CustomGroupAccess[]
+  groupMessages      GroupMessage[]
 
   @@index([facultyId])
   @@index([placeId, placeAt])
@@ -160,6 +194,7 @@ model LedgerEntry {
   createdAt       DateTime @default(now())
   debit           Account  @relation("debit", fields: [debitAccountId], references: [id])
   credit          Account  @relation("credit", fields: [creditAccountId], references: [id])
+  voucherRedemption VoucherRedemption?
 
   @@index([debitAccountId, createdAt])
   @@index([creditAccountId, createdAt])
@@ -192,7 +227,68 @@ model AuditLog {
   action    String
   target    String?
   detail    Json?
+  status    String   @default("OK") // OK | FAILED (a refused or failed administrator operation is kept so it can be investigated)
+  requestId String? // the request id of the operation; a partial unique index (migration) makes a repeated OK request harmless
+  error     String? // why a FAILED operation failed
   createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([target, createdAt])
+  @@index([actorId, createdAt])
+  @@index([action, createdAt])
+}
+
+// A player kept off the FORBES OAU board by an administrator. Character.hideFromForbes is the flag the ranking reads; this row says who, when and why,
+// and nothing but an administrator ever removes it, so a ranking refresh can never bring the player back.
+model ForbesExclusion {
+  characterId String   @id
+  reason      String
+  byAdminId   String
+  createdAt   DateTime @default(now())
+}
+
+// Voucher pools are funded once from WORLD when activated. Claims consume the pool and credit a player in one transaction.
+// Only a hash of the randomly generated redemption code is stored; it is never returned by player-facing APIs.
+model Voucher {
+  id                 String   @id @default(cuid())
+  label              String
+  codeHash           String   @unique
+  rewardKobo         BigInt
+  totalPoolKobo      BigInt
+  remainingPoolKobo  BigInt
+  maxWinners         Int
+  claimedWinners     Int      @default(0)
+  maxPerPlayer       Int?
+  startsAt           DateTime
+  endsAt             DateTime
+  status             String   @default("DRAFT") // DRAFT | ACTIVE | PAUSED | EXHAUSTED
+  fundedAt           DateTime?
+  createdBy          String
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+  redemptions        VoucherRedemption[]
+
+  @@index([status, startsAt, endsAt])
+}
+
+// Each claim is immutable audit evidence and is linked to the exact ledger credit that paid it.
+model VoucherRedemption {
+  id             BigInt      @id @default(autoincrement())
+  voucherId      String
+  characterId    String
+  payoutKobo     BigInt
+  ordinal        Int
+  playerUse      Int
+  requestId      String      @unique
+  ledgerEntryId  BigInt      @unique
+  createdAt      DateTime    @default(now())
+  voucher        Voucher     @relation(fields: [voucherId], references: [id], onDelete: Restrict)
+  character      Character   @relation(fields: [characterId], references: [id], onDelete: Restrict)
+  ledgerEntry    LedgerEntry @relation(fields: [ledgerEntryId], references: [id], onDelete: Restrict)
+
+  @@unique([voucherId, ordinal])
+  @@unique([voucherId, characterId, playerUse])
+  @@index([characterId, createdAt])
 }
 
 // One row per processed action request. The unique key makes replays (double-taps, retries) harmless.
@@ -249,6 +345,35 @@ model FloorZero {
   @@index([characterId, status])
 }
 
+// A player confronting the lecturer of one of their courses, in that lecturer's lecture room (lib/lectureService.js, lib/lectureResponse.js).
+// OPEN from the moment the player approaches the lecturer until the fight is recorded, then SETTLED with an outcome. When the lecturer was knocked out
+// the row also holds the N-QRS response: when it reached the door and when it is over (server timestamps; every screen derives the sequence from them).
+model LectureEncounter {
+  id             BigInt    @id @default(autoincrement())
+  characterId    String
+  requestId      String // the approach request: repeating it returns the same encounter
+  courseCode     String
+  lecturerKey    String
+  lecturerName   String
+  venueId        String // map place id of the building the lecture room is in
+  roomId         String // the room inside that building
+  npcIndex       Int       @default(0) // which person in the interior plan is the lecturer
+  status         String    @default("OPEN") // OPEN | SETTLED | EXPIRED
+  outcome        String? // LOST | ESCAPED | ARRESTED, once settled
+  startedAt      DateTime  @default(now())
+  expiresAt      DateTime // an encounter not fought by now lapses
+  settledAt      DateTime?
+  qrsArriveAt    DateTime? // N-QRS reaches the door (ESCAPED and ARRESTED only)
+  responseEndsAt DateTime? // the response is over: the lecturer is secured and, when ARRESTED, the player has been taken to Floor O
+  responseState  String? // ACTIVE while the response runs: at most one per lecture room (see the migration), then DONE
+  floorZeroId    BigInt? // the custody record, when ARRESTED
+  result         Json? // what the player is shown afterwards: cash seized, bail, sentence end, strikes
+
+  @@unique([characterId, requestId])
+  @@index([characterId, status])
+  @@index([venueId, roomId, responseState])
+}
+
 model ExamResult {
   id          BigInt  @id @default(autoincrement())
   characterId String
@@ -292,14 +417,47 @@ model Chat {
 // Only the newest messages of each chat are kept (CHAT_KEEP_PER_CHAT, default 150, and CHAT_KEEP_DAYS, default 30), so the table
 // stops growing. kind 1 is a money note: body is "<naira>\n<note>". The primary key doubles as the chat+time index.
 model Message {
-  id        BigInt   @default(autoincrement())
+  id        BigInt    @default(autoincrement())
   chatId    Int
   fromA     Boolean
-  kind      Int      @default(0) @db.SmallInt
+  kind      Int       @default(0) @db.SmallInt
   body      String
-  createdAt DateTime @default(now())
+  replyToId BigInt?
+  deletedAt DateTime?
+  deletedBy String?
+  createdAt DateTime  @default(now())
 
   @@id([chatId, id])
+}
+
+model MessageHide {
+  chatId       Int
+  messageId    BigInt
+  characterId  String
+  createdAt    DateTime @default(now())
+
+  @@id([chatId, messageId, characterId])
+  @@index([characterId, chatId])
+}
+
+model ChatPushSubscription {
+  id           String   @id @default(cuid())
+  characterId  String
+  endpointHash String   @unique
+  encrypted    String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([characterId])
+}
+
+model ChatPushDelivery {
+  chatId      Int
+  messageId   BigInt
+  recipientId String
+  createdAt   DateTime @default(now())
+
+  @@id([chatId, messageId, recipientId])
 }
 
 // When a player last had the game open. Written once when they go offline, never on a timer. "Online" itself lives in the
@@ -357,6 +515,25 @@ model PartyTicket {
 
   @@unique([characterId, gameWeek]) // one night out per game week
   @@index([characterId])
+}
+
+// Real parties and events added by administrators (lib/adminEvents.js) and listed in the Parties app (lib/partyEvents.js).
+// Matches prisma/migrations/20261105000000_party_events. The flyer picture is stored in the row.
+model PartyEvent {
+  id        Int      @id @default(autoincrement())
+  slug      String   @unique // the permanent link name used by shared links (/home?event=<slug>); made once when the event is added, never changed
+  name      String
+  host      String
+  priceKobo BigInt   @default(0)
+  eventDate DateTime
+  ticketUrl String
+  flyer     Bytes
+  flyerMime String
+  createdBy String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([eventDate])
 }
 
 enum RelStatus {
@@ -496,9 +673,44 @@ model Holding {
   costKobo    BigInt // what you paid for the units you still hold
   valueKobo   BigInt @default(0)
   lastBuyWeek Int
+  realisedKobo BigInt @default(0) // sale value minus the principal sold, summed over every sale of this product (before fees). Survives a fully sold position.
+  feesKobo    BigInt @default(0) // brokerage fees and early-sale penalties paid on this product, ever
 
   @@unique([characterId, product])
   @@index([characterId])
+}
+
+// The live market (lib/marketEngine.js). Prices are never stored second by second: they are a pure function of a secret key and the time,
+// so the database only keeps the market's FIRST moment (one row) and an hourly checkpoint of the chain's state (so a restart replays at most an hour).
+model MarketGenesis {
+  id        Int      @id // always 1
+  data      Json // { start, a0, s0, check }: the first block, each product's starting level, the state there, and a fingerprint of the secret key
+  createdAt DateTime @default(now())
+}
+
+model MarketCheckpoint {
+  block     BigInt   @id // the minute (unix ms / 60000) this state is the START of
+  state     Json
+  createdAt DateTime @default(now())
+}
+
+// One row per executed order: the price it executed at is the server's price at that instant, never anything the browser sent.
+model MarketTrade {
+  id           BigInt   @id @default(autoincrement())
+  characterId  String
+  product      String
+  side         String // BUY | SELL
+  unitsMicro   BigInt
+  priceKobo    BigInt
+  grossKobo    BigInt // BUY: the amount invested. SELL: the value of the units sold.
+  feeKobo      BigInt
+  penaltyKobo  BigInt   @default(0)
+  realisedKobo BigInt   @default(0) // SELL only: gross minus the principal sold
+  requestId    String
+  createdAt    DateTime @default(now())
+
+  @@unique([characterId, requestId])
+  @@index([characterId, createdAt])
 }
 
 // Effort in one course during one session: lectures attended and preparation done. A new session starts fresh.
@@ -674,4 +886,693 @@ model ClassTest {
   character        Character @relation(fields: [characterId], references: [id], onDelete: Cascade)
 
   @@unique([characterId, gameWeek])
+}
+
+// A car bought at YK Autos on the Ride app (lib/cars.js has the showroom). One row per car model per player: the unique key is also what stops
+// a double purchase, however many requests arrive at once. pricePaid is kobo, as charged.
+// ---- Offishall Store: every clothing item a player has bought, kept for good (one row per item, never deleted or replaced by a later purchase).
+// The price paid went through the ledger (idempotencyKey wardrobe:<characterId>:<itemId>), so a row exists exactly when the money moved.
+model WardrobeItem {
+  id          BigInt    @id @default(autoincrement())
+  characterId String
+  itemId      String // an id from lib/wardrobe.js
+  pricePaid   BigInt
+  createdAt   DateTime  @default(now())
+  character   Character @relation(fields: [characterId], references: [id])
+
+  @@unique([characterId, itemId])
+  @@index([characterId])
+}
+
+model OwnedCar {
+  id          BigInt    @id @default(autoincrement())
+  characterId String
+  modelId     String
+  color       String    @default("")
+  pricePaid   BigInt
+  createdAt   DateTime  @default(now())
+  // Where the player last left this car in their home compound (lib3d/compoundParking.js: cells from the plot's corner, heading in radians), `parked` true while that is
+  // meant to stand. parkLot is the room-and-plot signature it was made for: when the room or plot changes the pose is void and the car is parked automatically.
+  parked      Boolean   @default(false)
+  parkX       Float?
+  parkZ       Float?
+  parkYaw     Float?
+  parkLot     String?
+  parkedAt    DateTime?
+  character   Character @relation(fields: [characterId], references: [id])
+
+  @@unique([characterId, modelId])
+  @@index([characterId])
+}
+
+
+// ---- Nightclub spending (lib/clubs.js has the price list, lib/clubService.js the rules). Money still moves ONLY through the ledger: every
+// completed ClubTransaction has a matching LedgerEntry (idempotencyKey club:<characterId>:<requestId>); this table is what the Spending History reads.
+model ClubTransaction {
+  id            BigInt   @id @default(autoincrement())
+  characterId   String // the purchaser: the only person who can ever read this row
+  clubId        String // club_0203 | club_divas | club_quantum
+  kind          String // SPRAY | DRINK | GIFT_DRINK | PACKAGE | BUYOUT | EXPERIENCE
+  itemId        String // the drink, package, buyout tier or experience id ("spray" for money spraying)
+  itemName      String
+  amount        BigInt // kobo; CHECK between N10,000 and N10,000,000 (migration)
+  status        String   @default("COMPLETED") // only COMPLETED rows are written, in the same database transaction as the ledger entry; failures write nothing
+  recipientId   String? // GIFT_DRINK: who the drink was for (never charged)
+  recipientName String?
+  requestId     String
+  gameWeek      Int
+  delta         Json? // the mood/popularity actually applied (what the daily and weekly caps are counted from)
+  createdAt     DateTime @default(now())
+
+  @@unique([characterId, requestId]) // a repeated request can never be charged twice
+  @@index([characterId, createdAt])
+  @@index([characterId, clubId])
+  @@index([characterId, kind])
+}
+
+// What happens on the floor, so the other players in the club see it (they ask every few seconds). SHOW rows are one-off effects that live a few
+// seconds; TABLE and MOOD rows last as long as the table or the lights, so someone who walks in or reconnects sees the club as it is NOW.
+model ClubEvent {
+  id         BigInt   @id @default(autoincrement())
+  clubId     String
+  kind       String // SHOW | TABLE | MOOD
+  fx         String // spray | bottle | confetti | spotlight | banner | table | mood
+  level      Int // 1..5, how big the show is
+  actorId    String
+  actorName  String
+  targetName String? // a drink bought for someone
+  title      String // the announcement text
+  data       Json? // amount, drink id, table kind, mood, and so on
+  x          Float? // where it happened (the purchaser's spot)
+  z          Float?
+  createdAt  DateTime @default(now())
+  expiresAt  DateTime
+
+  @@index([clubId, id])
+  @@index([clubId, expiresAt])
+}
+
+// A club buyout. Only one can be running per club: the service takes a per-club lock and checks endsAt before it charges.
+model ClubBuyout {
+  id          BigInt   @id @default(autoincrement())
+  clubId      String
+  characterId String
+  hostName    String
+  tierId      String
+  amount      BigInt
+  startsAt    DateTime
+  endsAt      DateTime
+  createdAt   DateTime @default(now())
+
+  @@index([clubId, endsAt])
+}
+
+// VIP privileges at one club until `until` (a package, the lounge, a table, a buyout). Buying again extends it.
+model ClubVip {
+  id          BigInt   @id @default(autoincrement())
+  characterId String
+  clubId      String
+  source      String
+  until       DateTime
+  createdAt   DateTime @default(now())
+
+  @@unique([characterId, clubId])
+  @@index([clubId, until])
+}
+
+// =====================================================================================================================================
+// SUG elections and student government (lib/sugRules.js has the rules, lib/sugService.js, lib/governmentService.js and
+// lib/assemblyService.js the behaviour). Character ids are plain strings here (like Chat and Achievement): eligibility is always
+// decided on the server. Times are real timestamps; the stage of a cycle is derived from them (see stageOf in lib/sugRules.js).
+// Integrity that must hold even if application code is wrong lives in the migration: partial unique indexes, CHECKs, and triggers that make
+// ballots, results and legislative votes append-only and refuse ballots / nominations outside their windows.
+// =====================================================================================================================================
+
+// One election cycle: the whole timetable, set when the cycle is created. A new cycle is created by the system (or an admin) when the last
+// one is over, so future elections need no manual database work. Only one cycle may be live at a time (partial unique index in the migration).
+model SugCycle {
+  id                  Int         @id @default(autoincrement())
+  number              Int         @unique // 1, 2, 3 ...: "SUG Election 3"
+  title               String
+  status              String      @default("LIVE") // LIVE (the election is running) | DECIDED (results final) | CANCELLED. The term that follows is tracked by SugTerm
+  stage               String      @default("ANNOUNCED") // ANNOUNCED | REGISTRATION | CAMPAIGN | VOTING | RUNOFF | RESULTS | FORMATION | ACTIVE | COMPLETED | CANCELLED (kept in step lazily)
+  announcedAt         DateTime
+  registrationOpensAt DateTime
+  campaignStartsAt    DateTime // registration closes here
+  votingStartsAt      DateTime // campaign closes here
+  votingEndsAt        DateTime
+  runoffStartsAt      DateTime? // set only if a tie needs a runoff
+  runoffEndsAt        DateTime?
+  termStartsAt        DateTime
+  termEndsAt          DateTime
+  nominationFeeKobo   BigInt
+  spendCapExecKobo    BigInt // most one executive candidate may spend on the campaign
+  spendCapAssemblyKobo BigInt // the same for assembly candidates
+  resultsAt           DateTime? // set ONCE when the results are final: after that the results are locked (trigger)
+  createdBy           String // admin user id or 'SYSTEM'
+  createdAt           DateTime    @default(now())
+  races               SugRace[]
+  term                SugTerm?
+
+  @@index([status, stage])
+}
+
+// One race per position per cycle (12 of them: nine executive posts, Speaker, Deputy Speaker and the 30-seat Honourable Member race).
+model SugRace {
+  id          Int            @id @default(autoincrement())
+  cycleId     Int
+  position    String
+  seats       Int // 1, or 30 for HONOURABLE_MEMBER (CHECK in the migration)
+  status      String         @default("OPEN") // OPEN | RUNOFF | CLOSED
+  validVotes  Int            @default(0) // round one ballots for candidates still standing, set when the race is tallied
+  seatsFilled Int            @default(0)
+  tieNote     String? // how a tie was settled: RUNOFF, RUNOFF_THEN_REGISTRATION_ORDER
+  cycle       SugCycle       @relation(fields: [cycleId], references: [id])
+  candidates  SugCandidate[]
+  ballots     SugBallot[]
+  results     SugResult[]
+
+  @@unique([cycleId, position])
+}
+
+// A player's candidacy. ONE position per player per cycle (unique key): the same rule for registering, campaigning, voting and results.
+model SugCandidate {
+  id           Int             @id @default(autoincrement())
+  cycleId      Int
+  raceId       Int
+  characterId  String
+  position     String
+  slogan       String
+  intro        String
+  manifesto    String
+  promises     Json // up to five short promises
+  status       String          @default("ACTIVE") // ACTIVE | WITHDRAWN | DISQUALIFIED | WON | LOST
+  statusNote   String?
+  feeKobo      BigInt
+  registeredAt DateTime        @default(now())
+  race         SugRace         @relation(fields: [raceId], references: [id])
+  ballots      SugBallot[]
+  results      SugResult[]
+  events       SugCampaignEvent[]
+  expenses     SugExpense[]
+  supporters   SugSupport[]
+  photo        SugCandidatePhoto?
+
+  @@unique([cycleId, characterId])
+  @@index([raceId, status])
+}
+
+// A ballot. Append-only (trigger): it can never be changed or removed. One per voter per race per round (unique key).
+// Nothing in the API ever returns who a voter chose.
+model SugBallot {
+  id          BigInt       @id @default(autoincrement())
+  cycleId     Int
+  raceId      Int
+  round       Int          @default(1) // 1 = the election, 2 = the runoff for a tie
+  voterId     String
+  candidateId Int
+  castAt      DateTime     @default(now())
+  race        SugRace      @relation(fields: [raceId], references: [id])
+  candidate   SugCandidate @relation(fields: [candidateId], references: [id])
+
+  @@unique([raceId, round, voterId])
+  @@index([raceId, round, candidateId])
+}
+
+// The final result of one candidate in one race. Written once, when the race is settled (append-only, and refused after the cycle's results are locked).
+model SugResult {
+  id          BigInt       @id @default(autoincrement())
+  cycleId     Int
+  raceId      Int
+  candidateId Int
+  votes       Int // round one votes
+  runoffVotes Int? // round two votes, for the candidates who were tied
+  percentBp   Int // share of valid round-one votes, in basis points (2550 = 25.50%)
+  rank        Int
+  outcome     String // WON | LOST
+  seat        Int? // the seat number won (1 for single-seat posts)
+  tieBreak    String? // RUNOFF | REGISTRATION_ORDER when a tie decided this candidate's place
+  race        SugRace      @relation(fields: [raceId], references: [id])
+  candidate   SugCandidate @relation(fields: [candidateId], references: [id])
+
+  @@unique([raceId, candidateId])
+  @@index([cycleId])
+}
+
+// A candidate's campaign photograph, used only to draw their campaign flyer (lib/sugFlyer.js). One per candidacy. The server validates it and stores a
+// re-encoded JPEG (no metadata); only its owner can read it back. Added by migration 20261120000000_sug_university_faculty_flyer.
+model SugCandidatePhoto {
+  candidateId Int          @id
+  characterId String
+  mime        String       @default("image/jpeg")
+  bytes       Bytes
+  sizeBytes   Int
+  width       Int
+  height      Int
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @default(now()) @updatedAt
+  candidate   SugCandidate @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+
+  @@index([characterId])
+}
+
+// Something a candidate did to win support: a speech, a rally, meeting students, a message, posters, publicity, a debate.
+model SugCampaignEvent {
+  id          BigInt       @id @default(autoincrement())
+  cycleId     Int
+  candidateId Int
+  kind        String // SPEECH | RALLY | MEET | MESSAGE | POSTER | PUBLICITY | DEBATE
+  venue       String? // map place id, for the ones held somewhere
+  title       String
+  body        String       @default("")
+  costKobo    BigInt       @default(0)
+  opponentId  Int? // a debate: the other candidate (same race)
+  startsAt    DateTime
+  endsAt      DateTime
+  status      String       @default("LIVE") // LIVE | SUCCESS | FAILED
+  settledAt   DateTime?
+  attendees   Int          @default(0) // real players (other than the host) who came
+  freshAudience Int        @default(0) // of those, players this candidate had not reached before (only these earn audience points)
+  momentum    Int          @default(0) // what it earned, set when settled
+  note        String? // why it worked or did not
+  requestId   String
+  createdAt   DateTime     @default(now())
+  candidate   SugCandidate @relation(fields: [candidateId], references: [id])
+  attendance  SugEventAttendance[]
+
+  @@unique([candidateId, requestId])
+  @@index([cycleId, status, endsAt])
+  @@index([candidateId, createdAt])
+}
+
+model SugEventAttendance {
+  id          BigInt           @id @default(autoincrement())
+  eventId     BigInt
+  characterId String
+  pledged     Boolean          @default(false) // the visitor said they back the candidate
+  createdAt   DateTime         @default(now())
+  event       SugCampaignEvent @relation(fields: [eventId], references: [id])
+
+  @@unique([eventId, characterId])
+  @@index([characterId])
+}
+
+// A distinct player who has been reached by a candidate (came to an event or pledged). Counted once per candidate, so repeating events cannot farm it.
+model SugSupport {
+  candidateId Int
+  supporterId String
+  pledged     Boolean      @default(false)
+  createdAt   DateTime     @default(now())
+  candidate   SugCandidate @relation(fields: [candidateId], references: [id])
+
+  @@id([candidateId, supporterId])
+}
+
+// Money a candidate spent on the campaign. The money itself moves through the ledger (ledgerKey is that entry's idempotency key).
+model SugExpense {
+  id          BigInt       @id @default(autoincrement())
+  cycleId     Int
+  candidateId Int
+  eventId     BigInt?
+  kind        String
+  amountKobo  BigInt
+  ledgerKey   String       @unique
+  requestId   String
+  createdAt   DateTime     @default(now())
+  candidate   SugCandidate @relation(fields: [candidateId], references: [id])
+
+  @@unique([candidateId, requestId])
+  @@index([cycleId, candidateId])
+}
+
+// The government a cycle elects. Its privileges exist only between startsAt and endsAt (checked against the clock on every request).
+model SugTerm {
+  id           Int                @id @default(autoincrement())
+  cycleId      Int                @unique
+  startsAt     DateTime
+  endsAt       DateTime
+  status       String             @default("SCHEDULED") // SCHEDULED | ACTIVE | ENDED (kept in step lazily)
+  stipendsSettledAt DateTime? // set once every stipend of this term has been paid (lib/sugPay.js)
+  createdAt    DateTime           @default(now())
+  cycle        SugCycle           @relation(fields: [cycleId], references: [id])
+  appointments SugAppointment[]
+  announcements SugAnnouncement[]
+  sessions     SugSession[]
+  items        SugItem[]
+}
+
+// Who holds which office this term: elected winners and the appointed Clerk. A political role only: it is never an account permission.
+// Partial unique indexes in the migration: one ACTIVE holder per (term, position, seat), one office per person per term, and seat numbers
+// 1..30 for Honourable Members and exactly 1 for every other post, so the 30-seat limit and one winner per single-seat post hold in the database.
+model SugAppointment {
+  id          Int      @id @default(autoincrement())
+  termId      Int
+  characterId String
+  position    String
+  seat        Int      @default(1)
+  kind        String // ELECTED | APPOINTED
+  status      String   @default("ACTIVE") // ACTIVE | REVOKED
+  appointedBy String? // the Speaker's character id for a Clerk
+  startedAt   DateTime @default(now())
+  endedAt     DateTime?
+  term        SugTerm  @relation(fields: [termId], references: [id])
+
+  @@index([termId, status])
+  @@index([characterId, status])
+}
+
+model SugAnnouncement {
+  id          BigInt   @id @default(autoincrement())
+  termId      Int
+  authorId    String
+  position    String
+  kind        String // EVENT | PARTY | SPORTS | WELFARE | STATEMENT | MEETING | FINANCE | ASSEMBLY
+  title       String
+  body        String
+  createdAt   DateTime @default(now())
+  term        SugTerm  @relation(fields: [termId], references: [id])
+
+  @@index([createdAt])
+  @@index([termId, createdAt])
+}
+
+// A sitting of the Student Representative Assembly. The chair is the Speaker, or the Deputy Speaker when the Speaker hands over or is absent.
+model SugSession {
+  id          Int             @id @default(autoincrement())
+  termId      Int
+  title       String
+  agenda      String          @default("")
+  scheduledAt DateTime
+  status      String          @default("SCHEDULED") // SCHEDULED | OPEN | CLOSED | CANCELLED
+  chairId     String? // who is presiding (set when it opens)
+  createdBy   String // the Clerk
+  openedAt    DateTime?
+  closedAt    DateTime?
+  floorItemId BigInt? // the bill or motion being dealt with
+  floorSpeakerId String? // the member the chair has recognised to speak
+  minutes     String?
+  minutesBy   String?
+  minutesAt   DateTime?
+  createdAt   DateTime        @default(now())
+  term        SugTerm         @relation(fields: [termId], references: [id])
+  attendance  SugAttendance[]
+  items       SugItem[]
+
+  @@index([termId, scheduledAt])
+}
+
+model SugAttendance {
+  id          BigInt     @id @default(autoincrement())
+  sessionId   Int
+  characterId String
+  status      String // PRESENT | ABSENT | EXCUSED
+  source      String // SELF | CLERK
+  markedAt    DateTime   @default(now())
+  session     SugSession @relation(fields: [sessionId], references: [id])
+
+  @@unique([sessionId, characterId])
+}
+
+// A bill or a motion. The Clerk registers it (gives it a number), the chair puts it on a sitting's order paper, members debate it and vote.
+// The outcome is computed by the server from the recorded votes; the Clerk has no way to change it.
+model SugItem {
+  id           BigInt      @id @default(autoincrement())
+  termId       Int
+  sessionId    Int?
+  kind         String // BILL | MOTION
+  serial       String? // BILL-0001 / MOTION-0001, given when the Clerk registers it
+  title        String
+  body         String
+  authorId     String
+  status       String      @default("SUBMITTED") // SUBMITTED | REGISTERED | LISTED | DEBATING | VOTING | PASSED | FAILED | WITHDRAWN
+  registeredBy String?
+  registeredAt DateTime?
+  yes          Int         @default(0)
+  no           Int         @default(0)
+  abstain      Int         @default(0)
+  present      Int?        // members present when the vote closed
+  quorum       Int?
+  outcomeNote  String?
+  votingOpenedAt DateTime?
+  closedAt     DateTime?
+  createdAt    DateTime    @default(now())
+  term         SugTerm     @relation(fields: [termId], references: [id])
+  session      SugSession? @relation(fields: [sessionId], references: [id])
+  debate       SugDebate[]
+  votes        SugLegVote[]
+
+  @@index([termId, status])
+  @@index([sessionId])
+}
+
+model SugDebate {
+  id        BigInt   @id @default(autoincrement())
+  itemId    BigInt
+  speakerId String
+  body      String
+  createdAt DateTime @default(now())
+  item      SugItem  @relation(fields: [itemId], references: [id])
+
+  @@index([itemId, id])
+}
+
+// A member's vote on a bill or motion. Append-only (trigger): one per member per item, never changed.
+model SugLegVote {
+  id      BigInt   @id @default(autoincrement())
+  itemId  BigInt
+  voterId String
+  choice  String // YES | NO | ABSTAIN
+  castAt  DateTime @default(now())
+  item    SugItem  @relation(fields: [itemId], references: [id])
+
+  @@unique([itemId, voterId])
+}
+
+// ---- Games app (lib/games/*, lib/games/matchService.js) ----
+// One row per two-player match. `state` is the AUTHORITATIVE game state held only on the server (the board, the dice, the ball positions...); players send
+// moves, never results. Money is kobo and moves only through lib/ledger.js: each stake goes to the GAMES system account when the match starts and
+// leaves it exactly once, when the match is settled (the winner takes the whole pool, or both stakes come back).
+//   status   INVITED (a friend challenge waiting) | ACTIVE | FINISHED | CANCELLED (never started: declined, withdrawn, lapsed) | VOID (started, then cancelled with refunds)
+//   result   WIN | DRAW | FORFEIT | TIMEOUT | VOID (set when settled)
+model GameMatch {
+  id           BigInt    @id @default(autoincrement())
+  game         String // LUDO | CHESS | POOL | HOOPS | CHECKERS | CONNECT4 | TICTACTOE
+  mode         String // FRIEND | RANDOM | REMATCH
+  status       String // see above
+  hostId       String // seat 0
+  guestId      String // seat 1
+  stakeKobo    BigInt    @default(0) // each player's wager; the pool is twice this
+  state        Json // lib/games/<game>.js state
+  version      Int       @default(0) // +1 on every accepted move: a screen asks only for what is newer
+  turn         Int       @default(0) // the seat to move (0 or 1)
+  turnDeadline DateTime? // the player to move loses on time after this (never merely for being offline for a moment)
+  winnerSeat   Int?
+  result       String?
+  reason       String?
+  payoutKobo   BigInt    @default(0) // what the winner was credited (the whole pool); 0 for a draw or a void
+  drawOffer    Int? // the seat that has offered to draw / cancel and is waiting for an answer
+  rematch      Json? // { by: seat, stakeNaira, at: ms, declined?: seat, nextId?: id } for the rematch after this match
+  rematchOfId  BigInt?
+  rids         Json      @default("[]") // the last request ids applied ("seat:id"): a move sent twice is applied once
+  createdAt    DateTime  @default(now())
+  startedAt    DateTime?
+  finishedAt   DateTime?
+  updatedAt    DateTime  @default(now())
+
+  @@index([hostId, status])
+  @@index([guestId, status])
+  @@index([status, turnDeadline])
+}
+
+// A player waiting for a random opponent. One row per player (the primary key), so nobody can queue twice or be matched with themselves.
+model GameQueue {
+  characterId String   @id
+  game        String
+  stakeKobo   BigInt
+  joinedAt    DateTime @default(now())
+
+  @@index([game, stakeKobo, joinedAt])
+}
+
+// "This player is in this running match". One row per player (the primary key) for as long as a match is ACTIVE: the database itself refuses a second match.
+model GameSeat {
+  characterId String @id
+  matchId     BigInt
+  seat        Int
+
+  @@index([matchId])
+}
+
+
+// ---- Bank app and Calls app (lib/bankService.js, lib/callService.js) ----
+// Savings money is held in the SAVINGS system account of the ledger (like BUSINESS and MARKET); this row says how much of it is the player's.
+// Account.balance stays the one spendable wallet. CHECK (balance >= 0) and "goals never hold more than the balance" are enforced in the migration.
+model SavingsAccount {
+  characterId String   @id
+  balance     BigInt   @default(0) // kobo
+  updatedAt   DateTime @default(now())
+}
+
+// A savings goal: part of the savings balance set aside towards a target. Closed goals release their money back to the free savings.
+model SavingsGoal {
+  id          BigInt    @id @default(autoincrement())
+  characterId String
+  name        String
+  targetKobo  BigInt
+  savedKobo   BigInt    @default(0)
+  status      String    @default("ACTIVE") // ACTIVE | ACHIEVED | CLOSED
+  createdAt   DateTime  @default(now())
+  achievedAt  DateTime?
+  closedAt    DateTime?
+
+  @@index([characterId, status])
+}
+
+// One phone call. kind PLAYER is a live call between two players (a state machine: RINGING -> ANSWERED -> ENDED, or DECLINED / MISSED / CANCELLED);
+// kind PARENT is a call home, resolved on the server in one step and stored finished. Money only ever moves through the ledger, after the callee approves.
+model PhoneCall {
+  id         String    @id @default(cuid())
+  kind       String // PLAYER | PARENT
+  callerId   String
+  callerName String
+  calleeId   String? // null for a call home
+  calleeName String // for a call home: the parent's name (Mummy / Daddy)
+  requestId  String // the caller's request id: dialling again with it returns the same call
+  status     String // RINGING | ANSWERED | DECLINED | MISSED | CANCELLED | ENDED
+  endReason  String?
+  createdAt  DateTime  @default(now())
+  ringingAt  DateTime? // when the callee's phone first showed the call (until then the caller sees "Calling")
+  ringUntil  DateTime
+  answeredAt DateTime?
+  endedAt    DateTime?
+  idleUntil  DateTime? // an answered call nobody asks anything on hangs up by itself now
+  gameWeek   Int
+  askKobo    BigInt? // the money asked for during the call (parent calls: what the parent gave)
+  askStatus  String    @default("NONE") // NONE | PENDING | APPROVED | REJECTED | EXPIRED | CANCELLED | FAILED
+  askAt      DateTime?
+  askUntil   DateTime?
+  decidedAt  DateTime?
+  paidKobo   BigInt? // what really moved (the fee is separate)
+  feeKobo    BigInt?
+  outcome    String? // parent calls: NO_ANSWER | CALL_DECLINED | REFUSED | LATER | GIVEN
+  line       String? // parent calls: what the parent said
+
+  @@unique([callerId, requestId])
+  @@index([calleeId, status])
+  @@index([callerId, status])
+  @@index([callerId, createdAt])
+  @@index([calleeId, createdAt])
+}
+
+// When a player's game was last open. The phone polls every few seconds while the tab is visible; a player seen in the last 25 seconds is "online" for calls.
+model PhoneLine {
+  characterId String   @id
+  seenAt      DateTime
+}
+
+// ---- Simulated campus population (the number in the header; see docs/CAMPUS-POPULATION.md) ----
+// SIMULATED data only. It is kept apart from every real count (registered accounts, active-player analytics) and nothing here is ever read by, or written into, them.
+// One row per calendar day in the game's time zone (lib/campus-clock.js, West Africa Time): the random arrivals added so far that day. A new day is a new row, so the reset needs no job.
+model CampusArrivalDay {
+  day       String   @id @db.VarChar(10) // "2026-11-20", the date in the game's time zone
+  arrivals  Int      @default(0) // the simulated arrivals added today (11 to 22 for each counted entry)
+  entries   Int      @default(0) // how many game entries were counted today (to audit the total)
+  updatedAt DateTime @default(now())
+}
+
+// The last COUNTED game entry of each player. A new entry counts only once the cool-down since this time has passed, decided atomically, so a refresh, a retry,
+// a second tab or a repeated request can never add another arrival. No relation on purpose: this is bookkeeping for the simulation, not part of the player's data.
+model CampusEntry {
+  userId      String   @id
+  lastEntryAt DateTime
+}
+
+
+// ---- Faculty groups: one community per faculty and its member list. ----
+// A group exists for every Faculty row and a player is in exactly one, the group of Character.facultyId. Both are kept true by database triggers
+// (prisma/migrations/20261121000000_faculty_groups), so no code path (sign-up, admin tools, scripts) can forget them.
+// Private messages reuse Chat/Message above. Faculty Representatives are elected in the existing SUG election (lib/sugService.js, the FACULTY_REP_<id> races),
+// not in a second election system: the group only shows them.
+model FacultyGroup {
+  id        Int      @id @default(autoincrement())
+  facultyId Int      @unique // exactly one group per faculty
+  createdAt DateTime @default(now())
+  faculty   Faculty  @relation(fields: [facultyId], references: [id], onDelete: Cascade)
+  members   FacultyGroupMember[]
+  messages  GroupMessage[]
+}
+
+model FacultyGroupMember {
+  id          Int          @id @default(autoincrement())
+  groupId     Int
+  characterId String       @unique // a player is in one group only
+  joinedAt    DateTime     @default(now())
+  lastReadId  BigInt       @default(0) // newest group message this player has seen
+  lastDeliveredId BigInt @default(0) // newest group post that reached one of this player's devices (two grey ticks)
+  joinMsgId       BigInt @default(0) // newest post that existed when they joined (set by a database trigger)
+  group       FacultyGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  character   Character    @relation(fields: [characterId], references: [id], onDelete: Cascade)
+
+  @@index([groupId])
+}
+
+// ---- Custom groups: made and run by players, kept apart from the official faculty groups so no custom-group action can ever touch one. ----
+// One OWNER per group, unique lower(name) and the value checks live in migration 20261125130000_custom_groups.
+model CustomGroup {
+  id          Int                 @id @default(autoincrement())
+  name        String
+  description String              @default("")
+  privacy     String              @default("PUBLIC") // PUBLIC (anyone joins) | PRIVATE (invitation or approval)
+  createdById String
+  createdAt   DateTime            @default(now())
+  members     CustomGroupMember[]
+  access      CustomGroupAccess[]
+  messages    GroupMessage[]
+}
+
+model CustomGroupMember {
+  groupId     Int
+  characterId String
+  role        String      @default("MEMBER") // OWNER | ADMIN | MEMBER
+  joinedAt    DateTime    @default(now())
+  lastReadId  BigInt      @default(0)
+  lastDeliveredId BigInt @default(0) // newest group post that reached one of this player's devices (two grey ticks)
+  joinMsgId       BigInt @default(0) // newest post that existed when they joined (set by a database trigger)
+  group       CustomGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  character   Character   @relation(fields: [characterId], references: [id], onDelete: Cascade)
+
+  @@id([groupId, characterId])
+  @@index([characterId])
+}
+
+// A player who is not a member but has a standing with the group: invited, asking to join, or removed from it.
+model CustomGroupAccess {
+  groupId     Int
+  characterId String
+  status      String // INVITED | REQUESTED | REMOVED
+  createdAt   DateTime    @default(now())
+  group       CustomGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  character   Character   @relation(fields: [characterId], references: [id], onDelete: Cascade)
+
+  @@id([groupId, characterId])
+  @@index([characterId, status])
+}
+
+// The discussion of a faculty group or a custom group (exactly one of the two ids is set, checked by the database).
+model GroupMessage {
+  id             BigInt        @id @default(autoincrement())
+  facultyGroupId Int?
+  customGroupId  Int?
+  senderId       String
+  body           String
+  replyToId      BigInt? // the post this one answers (not a foreign key: old posts are trimmed)
+  createdAt      DateTime      @default(now())
+  deletedAt      DateTime?
+  facultyGroup   FacultyGroup? @relation(fields: [facultyGroupId], references: [id], onDelete: Cascade)
+  customGroup    CustomGroup?  @relation(fields: [customGroupId], references: [id], onDelete: Cascade)
+  sender         Character     @relation(fields: [senderId], references: [id], onDelete: Cascade)
+
+  @@index([facultyGroupId, id])
+  @@index([customGroupId, id])
+  @@index([senderId])
 }
