@@ -13,6 +13,7 @@ import Hold, { NO_GESTURE } from "./HoldButton";
 import CarRadio from "./CarRadio";
 import { playSound } from "@/lib/sound";
 import { fmtDuration } from "@/lib/travel.js";
+import { openCarLabel } from "@/lib3d/openCar.js";
 import "./travel.css";
 
 const TEXT = {
@@ -99,15 +100,12 @@ export default function TripHud({ trip, placeName, st, input, miniRef, previewRe
         </>
       )}
       {phase === "ride" && <CarRadio active float />}
-      {(phase === "afoot" || phase === "roam") && (st?.canEnter || st?.canEnterOther || st?.canClose) && (
+      {/* Open Car: ONE button for every car in reach (your own, another of yours in the compound, a parked car, a stopped or passing NPC car, another player's). The flow decides what it does
+          (lib3d/openCar.js): get back in, swap cars, or walk to the driver's door, pull the driver out and drive. E or F on a keyboard does the same. */}
+      {(st?.openCar || (phase === "afoot" && st?.canClose)) && (
         <div className="th-act">
-          {(st.canEnter || st.canEnterOther) && <button type="button" className="th-btn th-act-btn" data-sound="none" onClick={() => { input.enter = true; playSound("tap"); }}><Icon name="ride" size={20} weight="bold" /> Get in car</button>}
-          {st.canClose && <button type="button" className="th-btn th-act-btn" data-sound="none" onClick={() => { input.close = true; playSound("tap"); }}><Icon name="door" size={20} weight="bold" /> Close door</button>}
-        </div>
-      )}
-      {(phase === "trek" || phase === "roam") && st?.canJack && (
-        <div className="th-act">
-          <button type="button" className="th-btn th-act-btn" data-sound="none" onClick={() => { input.jack = true; playSound("tap"); }}><Icon name="ride" size={20} weight="bold" /> {st.jackSide > 0 ? "Open Car" : "Open Car (go round to the driver)"}</button>
+          {st.openCar && <button type="button" className="th-btn th-act-btn th-opencar" data-sound="none" data-open={st.openCar} title="Open Car (E)" onClick={() => { input.openCar = true; playSound("tap"); }}><Icon name="ride" size={20} weight="bold" /> {openCarLabel(st.openCar, st.openSide)}</button>}
+          {phase === "afoot" && st.canClose && <button type="button" className="th-btn th-act-btn" data-sound="none" onClick={() => { input.close = true; playSound("tap"); }}><Icon name="door" size={20} weight="bold" /> Close door</button>}
         </div>
       )}
       {preview && (

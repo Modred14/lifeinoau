@@ -11,6 +11,7 @@ import { driveWorld, createDriver, onRoad } from "./garageDrive.js";
 import { createSkyRig } from "./daylightRig.js";
 import { attachVehicleKeys, driveAxes } from "./vehicleInput.js";
 import { entryGeometry, entryAt } from "./garageEntry.js";
+import { pickNearCar } from "./openCar.js";
 
 export function createHomeGarage(container, vehicles, options = {}) {
   const layout = garageLayout(vehicles), L = layout;
@@ -71,7 +72,7 @@ export function createHomeGarage(container, vehicles, options = {}) {
   for (const side of [-1, 1]) { const x0 = side * (W + 2), x1 = side * (W + 14); rect(Math.min(x0, x1), Math.max(x0, x1), L.zTop, L.frontZ, -0.18, 0.18, M.grass); }
 
   // ---- the vehicles ----
-  for (const slot of layout.slots) { const v = makeVehicle(slot.modelId || "", slot.color); v.root.position.set(slot.x, 0, slot.z); v.root.rotation.y = slot.yaw; v.root.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } }); group.add(v.root); carMeshes.set(String(slot.id), { ...slot, vehicle: v }); }
+  for (const slot of layout.slots) { const v = makeVehicle(slot.modelId || "", slot.color), sz = garageVehicleSize(slot.modelId); v.root.position.set(slot.x, 0, slot.z); v.root.rotation.y = slot.yaw; v.root.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } }); group.add(v.root); carMeshes.set(String(slot.id), { ...slot, len: sz.length, wid: sz.width, vehicle: v }); }
   for (const [id, item] of carMeshes) item.vehicle.root.traverse((o) => { o.userData.garageId = id; });
 
   // ---- camera, and the person ----
@@ -158,9 +159,11 @@ export function createHomeGarage(container, vehicles, options = {}) {
     while (left > 0 && path.length) { const p = path[0], dx = p.x - player.position.x, dz = p.z - player.position.z, d = Math.hypot(dx, dz); if (d < 0.12) { path.shift(); continue; } const take = Math.min(left, d); player.position.x += dx / d * take; player.position.z += dz / d * take; player.rotation.y = Math.atan2(dx, dz); left -= take; }
     const dx = player.position.x - controls.target.x, dz = player.position.z - controls.target.z; controls.target.x += dx; controls.target.z += dz; camera.position.x += dx; camera.position.z += dz;
   });
-  stage.onFrame(() => { if (drive) return; if (selected == null) { if (near !== null) { near = null; lastNear = ""; options.onNear?.(null); } return; } const item = carMeshes.get(String(selected)); if (!item) return; const d = Math.hypot(player.position.x - item.x, player.position.z - item.z), next = d <= 3.2 ? item.id : null; if (String(next) !== lastNear) { lastNear = String(next); near = next; options.onNear?.(next); } });
+  // Open Car is offered for whichever car the player is standing beside (lib3d/openCar.js: measured to the car's body), tapped first or not: walking up to a car is enough.
+  // (It used to be offered only for a car that had been tapped, measured from the car's middle, so walking up to one by tapping the ground never showed it.)
+  stage.onFrame(() => { if (drive || entry) return; const hit = pickNearCar([...carMeshes.values()], { x: player.position.x, z: player.position.z }, { selected }), next = hit ? hit.id : null; if (String(next) !== lastNear) { lastNear = String(next); near = next; options.onNear?.(next); } });
   return {
-    layout, select(id) { selected = id; }, startDrive, enterAndDrive, stopDrive, isDriving: () => !!drive, isEntering: () => !!entry,
+    layout, select(id) { selected = id; }, startDrive, enterAndDrive, stopDrive, isDriving: () => !!drive, isEntering: () => !!entry, nearId: () => near,
     setInput({ throttle, steer } = {}) { if (throttle != null) pad.throttle = Math.max(-1, Math.min(1, throttle)); if (steer != null) pad.steer = Math.max(-1, Math.min(1, steer)); },
     carState: () => (drive ? { ...drive.driver.state } : null),
     dispose() { alive = false; canvas.removeEventListener("pointerdown", pointerDown); canvas.removeEventListener("pointerup", pointerUp); vin.detach(); avatar?.dispose(); stage.dispose(); for (const m of disposed) m.dispose(); for (const m of carMeshes.values()) m.vehicle.dispose(); group.traverse((o) => { if (o.isMesh && !o.geometry?.userData?.shared) o.geometry?.dispose(); }); },

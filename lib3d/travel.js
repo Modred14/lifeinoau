@@ -43,6 +43,7 @@ import { createHomeActivity } from "./homeActivity.js";
 import { chooseSpot } from "../lib/homeActivities.js";
 import { createIndoorRouter } from "./homeRoute.js";
 import { WALK_R } from "./walker.js";
+import { onFootPhase } from "./openCar.js";
 import { stepSoundAt } from "../lib/homeFinish.js";
 
 let netCache = null;
@@ -196,11 +197,22 @@ export async function startTrip(env, o) {
   const TRAFFIC_CAR = "camry-2014";
   let stolen = null;   // { color, veh } once the player has taken a car: veh is the server's name for a car taken from another player ("pc:..."), else null (a traffic car is reported as "npc:" + its colour)
   // The car the player takes: a traffic or parked car is the ordinary car in its paint; a car taken from another PLAYER is that player's model in that player's colour, as the server said it is.
-  const makeStolen = ({ tint, color: given, model: modelId, veh }) => {
-    const color = /^#[0-9a-fA-F]{6}$/.test(given ?? "") ? given : CAR_COLORS[Math.floor((tint ?? 0) * CAR_COLORS.length) % CAR_COLORS.length]; let m;   // (only a real #rrggbb: it is also what the server is told) try { m = makeVehicle(modelId || TRAFFIC_CAR, color); } catch { m = makeVehicle(TRAFFIC_CAR, color); }
-    m.root.rotation.order = "YXZ"; m.root.visible = false; rigSuspension(m); world.add(m.root); disposers.push(() => { world.remove(m.root); if (m.dispose) m.dispose(); else m.root.traverse((x) => x.geometry?.dispose?.()); });
-    vehicle = m; mode = "car"; stolen = { color, veh: veh ?? null };
-    return { len: m.length, wid: m.width, id: m.id, seat: m.seat, driver: m.driver, wheels: wheelContacts(m) };
+  // A car the player stood beside when they took another (`leave`: their own, or one taken before) keeps its model, parked where it is, under that id in leftMeshes; taking it again
+  // (`left`: its id) brings that same model back as the car being driven. One model per car, always: nothing is drawn twice, nothing that is still standing there disappears.
+  const leftMeshes = new Map();   // id -> { m, stolen }
+  const dimsOf = (m) => ({ len: m.length, wid: m.width, id: m.id, seat: m.seat, driver: m.driver, wheels: wheelContacts(m) });
+  const makeStolen = ({ tint, color: given, model: modelId, veh, leave = null, left = null }) => {
+    let m = null, st = null;
+    if (left && leftMeshes.has(left)) { ({ m, stolen: st } = leftMeshes.get(left)); leftMeshes.delete(left); }
+    else {
+      const color = /^#[0-9a-fA-F]{6}$/.test(given ?? "") ? given : CAR_COLORS[Math.floor((tint ?? 0) * CAR_COLORS.length) % CAR_COLORS.length];   // (only a real #rrggbb: it is also what the server is told)
+      try { m = makeVehicle(modelId || TRAFFIC_CAR, color); } catch { m = makeVehicle(TRAFFIC_CAR, color); }
+      m.root.rotation.order = "YXZ"; m.root.visible = false; rigSuspension(m); world.add(m.root); const mm = m; disposers.push(() => { world.remove(mm.root); if (mm.dispose) mm.dispose(); else mm.root.traverse((x) => x.geometry?.dispose?.()); });
+      st = { color, veh: veh ?? null };
+    }
+    if (leave && vehicle && vehicle !== m) { if (vehicle.doors) { vehicle.setDoor(1, 0); vehicle.setDoor(-1, 0); } vehicle.setBrake?.(true); vehicle.root.visible = true; leftMeshes.set(leave, { m: vehicle, stolen }); }   // stays exactly where it stands, doors shut
+    vehicle = m; mode = "car"; stolen = st; lastVx = lastVz = lastYaw = lastSpeed = null; steerShown = 0;
+    return dimsOf(m);
   };
   let victimAv = null, victimLoading = false, victimK = 1, victimGait = "";
   const standIn = () => { const w = makeWalker("#7f5236", "#2a3550", "#a8946a"); return { root: w.root, play: () => false, has: () => false, setSpeed() {}, update() {}, dispose() {}, walker: w }; };
@@ -274,12 +286,13 @@ export async function startTrip(env, o) {
   const vreader = createVehicleReader({ vin, input });   // keys + on-screen controls -> what the vehicle is asked (lib3d/vehicleInput.js): eased key steering, zero under a dialog, cleared when you leave the vehicle
   let hornNow = false;
   const read = (dt = 0) => {
-    const vr = vreader.read(driving(), dt), kk = vr.kk, drive = vr.drive, afoot = F.phase === "afoot", act = vin.take("act"), exitBtn = taken("exit"), enterBtn = taken("enter"), closeBtn = taken("close"), flyBtn = taken("fly"), flyKey = vin.take("fly"), jackBtn = taken("jack"), doorBtn = taken("door"), goInBtn = taken("goin"), stopBtn = taken("stop"), atDoor = F.phase === "door";
+    const vr = vreader.read(driving(), dt), kk = vr.kk, drive = vr.drive, afoot = F.phase === "afoot", act = vin.take("act"), exitBtn = taken("exit"), enterBtn = taken("enter"), closeBtn = taken("close"), flyBtn = taken("fly"), flyKey = vin.take("fly"), jackBtn = taken("jack"), openBtn = taken("openCar"), doorBtn = taken("door"), goInBtn = taken("goin"), stopBtn = taken("stop"), atDoor = F.phase === "door";
     hornNow = vr.horn;
+    const open = openBtn || act ? F.openCar ?? "" : "", onFoot = onFootPhase(F.phase);   // Open Car (the button, or E / F): exactly one way in, as lib3d/openCar.js chose it
     return { fwd: Math.max(kk.up, input.jy > 0 ? input.jy : 0), back: Math.max(kk.down, input.jy < 0 ? -input.jy : 0), right: Math.max(kk.right, input.jx > 0 ? input.jx : 0) - Math.max(kk.left, input.jx < 0 ? -input.jx : 0), run: !!kk.run || !!input.run,
       gas: vr.gas, brake: vr.brake, steer: vr.steer, fly: drive && (flyBtn || flyKey), climb: vr.climb,
-      jack: (F.phase === "trek" || F.phase === "roam") && (jackBtn || (act && F.canJack)),
-      exit: drive && (exitBtn || act), enter: (afoot || F.phase === "roam") && (enterBtn || (act && (F.canEnter || F.canEnterOther))), close: afoot && (closeBtn || (act && !F.canEnter && F.canClose)),
+      jack: onFoot && (jackBtn || open === "jack"),
+      exit: drive && (exitBtn || act), enter: (afoot || F.phase === "roam") && (enterBtn || open === "enter" || open === "enterOther"), close: afoot && (closeBtn || (act && !open && F.canClose)),
       door: atDoor && (doorBtn || (act && F.door === "closed")), goIn: atDoor && (goInBtn || (act && F.door === "open")), stop: stopBtn };   // Open Door / Go in / stop the automatic walk: the buttons, and E or F for the door
   };
 
@@ -422,7 +435,7 @@ export async function startTrip(env, o) {
     if (inp.stop) flow.stopAuto(); if (inp.door) flow.pressDoor(); if (inp.goIn) flow.enterNow();
     home?.update(dt, flow.walker.x, flow.walker.z, cam.position);
     homeNow = !!(o.homeInterior && home?.inside); flow.walker.indoor = homeNow; home?.setPrivate?.(!!act?.state?.private && act.state.stage !== "walk");
-    flow.update(dt, { dx: ax2, dz: az2, mag: m2, run: inp.run, gas: inp.gas, brake: inp.brake, steer: inp.steer, exit: inp.exit, enter: inp.enter, close: inp.close, fly: inp.fly, climb: inp.climb });
+    flow.update(dt, { dx: ax2, dz: az2, mag: m2, run: inp.run, gas: inp.gas, brake: inp.brake, steer: inp.steer, exit: inp.exit, enter: inp.enter, close: inp.close, jack: inp.jack, fly: inp.fly, climb: inp.climb });   // (jack: Open Car on a car that is not yours. It was read above and never handed on, so the button did nothing)
     lastPhase = F.phase;
     // sound: where the listener is and which way the view faces, what you are riding or driving, who is near. The horn is the held HUD button / H key (input.horn).
     { const vv = inVehNow() ? flow.vehicle : null, who = vv ?? P, sp = vv ? (vv.v ?? 0) : WK.speed, hx = who.hx ?? 0, hz = who.hz ?? 1, horn = hornNow;
@@ -440,7 +453,7 @@ export async function startTrip(env, o) {
     if (gd.show && !flow.free) { rb.mesh.visible = true; if (gd.rev !== rbRev || time - rbAt > (gd.kind === "drive" ? 0.12 : 0.2)) { rbRev = gd.rev; rbAt = time; rb.set(gd.pts, gd.s, gd.kind === "walk" ? 1.3 : 2.4, gd.kind === "walk" ? "#4aa8ff" : "#2fe38a"); } rb.tex.offset.y -= dt * 1.6; } else rb.mesh.visible = false;
     const live = { x: pos.x, z: pos.z, hx: pos.hx, hz: pos.hz, route: { pts: gd.pts, len: gd.len }, mode: gd.kind === "walk" ? "trek" : "drive", dest: { x: B.front.x, z: B.front.z } }, mini = o.miniCanvas?.(), prev = o.previewCanvas?.();
     if (mini) drawMini(mini, base, live); if (prev) drawPreview(prev, base, live);
-    if (time - lastState > 0.1) { lastState = time; o.onState?.({ phase: F.phase, mode, auto, free: flow.free, eta: flow.free ? null : F.eta, left: flow.free ? null : F.eta, remain: Math.round(flow.remainMetres()), speed: Math.round(Math.abs(F.speed ?? 0) * 3.6), canHorn: mode === "car" && F.phase === "drive", ownCar: mode === "car" && !plan.driven, canExit: !!F.canExit, exiting: !!F.exiting, canFly: !!F.canFly, airborne: !!F.airborne, alt: F.alt ?? 0, canEnter: !!F.canEnter, canClose: !!F.canClose, canJack: !!F.canJack, jackSide: F.jackSide ?? 0, jackStage: F.jackStage ?? "", steerAngle: flow.own ? flow.own.steer : 0, gear: flow.own ? (flow.own.reversing || flow.own.v < -0.05 ? "R" : "D") : "", estimate: plan.secs, notice: F.notice, routeKind: gd.kind, routeLen: Math.round(gd.len), settling: F.pay === "pending" && ["door", "enter"].includes(F.phase), walking: F.phase === "approach" && WK.mode, autoWalk: WK.mode === "auto", parts: plan.parts,
+    if (time - lastState > 0.1) { lastState = time; o.onState?.({ phase: F.phase, mode, auto, free: flow.free, eta: flow.free ? null : F.eta, left: flow.free ? null : F.eta, remain: Math.round(flow.remainMetres()), speed: Math.round(Math.abs(F.speed ?? 0) * 3.6), canHorn: mode === "car" && F.phase === "drive", ownCar: mode === "car" && !plan.driven, canExit: !!F.canExit, exiting: !!F.exiting, canFly: !!F.canFly, airborne: !!F.airborne, alt: F.alt ?? 0, canEnter: !!F.canEnter, canClose: !!F.canClose, canJack: !!F.canJack, jackSide: F.jackSide ?? 0, canEnterOther: !!F.canEnterOther, openCar: F.openCar ?? "", openSide: F.openSide ?? 0, jackStage: F.jackStage ?? "", steerAngle: flow.own ? flow.own.steer : 0, gear: flow.own ? (flow.own.reversing || flow.own.v < -0.05 ? "R" : "D") : "", estimate: plan.secs, notice: F.notice, routeKind: gd.kind, routeLen: Math.round(gd.len), settling: F.pay === "pending" && ["door", "enter"].includes(F.phase), walking: F.phase === "approach" && WK.mode, autoWalk: WK.mode === "auto", parts: plan.parts,
         act: act?.state ? { id: act.state.id, stage: act.state.stage, left: Math.ceil(act.state.left), private: act.state.private, sleep: act.state.def?.server === "sleep" } : null, indoors: !!home?.inside, door: F.door, hasDoor: !!(B.building && enterable), canOpen: !!F.canOpen, canGoIn: !!F.canGoIn, auto: !!F.auto, to: curTo, turn: F.phase === "drive" && !flow.free ? turnTo() : null }); }
   });
 

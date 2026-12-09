@@ -14,6 +14,7 @@
 // The times are seconds since the door began to open.
 import { KINDS, toWorld } from "./trafficsim.js";
 import { WALK_R } from "./walker.js";
+import { bodyGap } from "./openCar.js";
 
 export const JACK = {
   reach: 1.5,          // metres from the car's body at which "Steal Vehicle" is offered
@@ -57,8 +58,7 @@ export function jackTarget(vehicles, p, opts = {}) {
   for (const v of vehicles) {
     if (!takeable(v) || (opts.skip && opts.skip(v))) continue;
     if (Math.abs(v.x - p.x) > 8 || Math.abs(v.z - p.z) > 8) continue;
-    const dx = p.x - v.x, dz = p.z - v.z, f = dx * v.hx + dz * v.hz, l = dx * v.hz - dz * v.hx, hl = v.len / 2, hw = v.wid / 2;
-    const gap = Math.hypot(Math.max(0, Math.abs(f) - hl), Math.max(0, Math.abs(l) - hw));
+    const l = (p.x - v.x) * v.hz - (p.z - v.z) * v.hx, gap = bodyGap(v, p);   // the same body distance every Open Car check uses (lib3d/openCar.js)
     if (gap > (opts.reach ?? (isMoving(v) ? JACK.moveReach : JACK.reach)) || (best && gap >= best.gap)) continue;
     best = { veh: v, side: l >= 0 ? 1 : -1, gap, stand: jackStand(v) };
   }

@@ -33,6 +33,7 @@ import { RETARGET_WHY } from "./tripretarget.js";
 import { massOf, liftOf } from "./impact.js";
 import { JACK, jackTarget, jackStand, jackDoor, createVictim, isMoving } from "./carjack.js";
 import { planParkedCars, parkedNear, PARK } from "./parkedCars.js";
+import { onFootPhase, openCarAction } from "./openCar.js";
 // Parked cars that have been taken stay gone for as long as the page lives, trip after trip (the same street is planned from the same seed every time, so without this they would be back at the
 // next trip). Reloading the page brings the street back as it was. Kept per street seed; `o.parkedTaken` (a Set) replaces it for one flow, and forgetTakenParked() empties it (tests).
 const TAKEN_PARKED = new Map();
@@ -60,7 +61,7 @@ export function createTripFlow(env, o) {
   let plan = o.plan, B = plan.B, enterable = o.enterable !== false;   // enterable: the place has a door to open (an open-air place, a statue or a gate has none: you simply stop there)   // dims: { len, wid, id (the car model, for its handling), seat, driver } of the model, when it is not the standard size (a purchased car)
   const driven = !!plan.driven; let ownCar = mode === "car" && !plan.driven, vehicleTrip = mode !== "trek", kind = plan.kind;
   const walker = new Walker(world, nav, { x: plan.start.x, z: plan.start.z, hx: 0, hz: 1 });
-  const S = { phase: "intro", t: 0, time: 0, eta: plan.secs, notice: null, ended: false, entered: false, pay: "none", doorK: 0, boardK: 0, alightK: 0, speed: 0, vehDoorK: 0, vehDoorSide: -1, seatK: 0, exiting: false, canExit: false, canEnterOther: false, canEnter: false, canClose: false, canJack: false, jackSide: 0, jackStage: "", jackStopping: false, carLost: false, stolenVeh: "", stolen: false,
+  const S = { phase: "intro", t: 0, time: 0, eta: plan.secs, notice: null, ended: false, entered: false, pay: "none", doorK: 0, boardK: 0, alightK: 0, speed: 0, vehDoorK: 0, vehDoorSide: -1, seatK: 0, exiting: false, canExit: false, canEnterOther: false, canEnter: false, canClose: false, canJack: false, jackSide: 0, openCar: "", openSide: 0, jackStage: "", jackStopping: false, carLost: false, stolenVeh: "", stolen: false,
     door: "closed", hinge: "left", canOpen: false, canGoIn: false, auto: false, target: 0, hits: 0, down: false, struck: 0 };   // door: "closed" | "back" | "opening" | "open" | "closing"
   let free = !!o.free;   // a free drive: your own car on the road with no destination yet (leaving your compound). Nothing is "arrived at" until a place is chosen (retarget).
   let hero = null, own = null, inProf = null, heroT = 0, spawnAt = 0, spawnTries = 0, waitedForVehicle = 0, boardFrom = null, alightTo = null, lastEta = -1, retargeted = false, approachDoor = null, departed = false, alightFrom = null;
@@ -289,7 +290,7 @@ export function createTripFlow(env, o) {
     moveWalkerTo(x, z, dt, exitTo.door.x - exitSeat.x, exitTo.door.z - exitSeat.z); S.alightK = Math.min(1, t / T);
     if (t < T) return;
     person.seated = false; S.seatK = 0; walker.ignore = null; walker.place(exitTo.x, exitTo.z);
-    if (exitArrival) { S.vehDoorK = 0; startWalk(); } else { S.vehDoorK = 1; doorTarget = 1; closeAsk = false; go("afoot"); if (lost) finishLoss(); else if (ownCar && !S.stolenVeh) { try { o.onParked?.(heroPose()); } catch { /* a refused save must never stop the game */ } } }   // your own car now stands where you left it
+    if (exitArrival) { S.vehDoorK = 0; startWalk(); } else { S.vehDoorK = 1; doorTarget = 1; closeAsk = false; go("afoot"); if (lost) finishLoss(); else if (ownCar && !S.stolen && !S.stolenVeh) { try { o.onParked?.(heroPose()); } catch { /* a refused save must never stop the game */ } } }   // your own car now stands where you left it
   }
   /** Enter was pressed beside another of the player's own parked cars: hand it to the trip owner (the map), which swaps the active car and restarts the trip on foot beside it. */
   function enterOther() { const slot = o.otherCar?.(walker.x, walker.z); if (!slot) return false; walker.vx = walker.vz = 0; try { o.onEnterOther?.(slot, { x: walker.x, z: walker.z, hx: walker.hx, hz: walker.hz }); } catch { /* a refused switch leaves them standing */ } return true; }
@@ -383,10 +384,17 @@ export function createTripFlow(env, o) {
   const takenPlayers = new Set();   // player cars taken in this trip: whatever the page still reports, they are not there to be taken or walked into any more
   const othersNow = () => { let l = []; try { l = o.others?.() ?? []; } catch { l = []; } return takenPlayers.size ? l.filter((q) => !takenPlayers.has(q.id)) : l; };
   let othersBodies = new Set();
-  const jackables = () => { const oth = othersNow(); return parkedAct.length || oth.length ? sim.vehicles.concat(parkedAct, oth) : sim.vehicles; };   // everything near that could be taken
+  // Cars the player has left standing in THIS trip after taking another one (their own car, or a car they had taken): they stay where they were left, as bodies the traffic and walkers
+  // go round, and they can be opened again like any parked car. The page keeps their drawing (o.makeStolen({ leave, left })), so a car is never drawn twice and never vanishes.
+  let leftCars = [], leftN = 0;
+  const jackables = () => { const oth = othersNow(); return parkedAct.length || oth.length || leftCars.length ? sim.vehicles.concat(parkedAct, leftCars, oth) : sim.vehicles; };   // everything near that could be taken
   const jAlive = (v) => v.role === "parked" ? !v.taken && !v.done : v.role === "player" ? othersNow().some((q) => q.id === v.id) : !v.done && sim.vehicles.includes(v);
   let jk = null;   // { veh, stand, from, back, t, victim, ... } while a take is under way
-  const jackEligible = () => !own && !hero && !jk && !S.entered && !S.ended && !walker.tumble && !!o.makeStolen && (S.phase === "trek" || S.phase === "roam");
+  // On foot and free (lib3d/openCar.js OPEN_CAR_PHASES): walking the trek, roaming at a door, out of your own car (afoot), or walking to the door after a ride. Your own car may be standing
+  // there (it is left where it is, still yours: see leaveOwn), but you must not be in it, nor in a hired vehicle, nor in the middle of a fare being settled.
+  const ownFree = () => !own || S.carLost || (!person.seated && (S.phase === "afoot" || S.phase === "roam" || S.phase === "walk"));
+  const heroFree = () => !hero || departed || hero.done;
+  const jackEligible = () => ownFree() && heroFree() && !jk && !S.entered && !S.ended && !walker.tumble && !!o.makeStolen && onFootPhase(S.phase) && S.pay !== "pending";
   const vBox = (b) => ({ x: b.x, z: b.z, hx: b.hx, hz: b.hz, len: b.len, wid: b.wid });
   function abortJack(text) {
     if (jk?.veh) jk.veh.hold = false;
@@ -406,7 +414,7 @@ export function createTripFlow(env, o) {
     jk = { veh: v, stand: tg.stand, from: { x: v.x, z: v.z }, back: S.phase, victim: null }; S.jackSide = tg.side; go("jackwalk"); return true;
   }
   function jackWalk(dt) {
-    let v = jk.veh; walker.step(dt, null);
+    let v = jk.veh; walker.step(dt, null); if (own && !S.carLost) stepDoor(dt, 0);   // the door of a car of yours left open swings shut as you walk off to the other one
     if (v.role === "player") { const f = othersNow().find((q) => q.id === v.id); if (!f) { abortJack("The car drove off."); return; } v = jk.veh = f; }
     if (jk.stopping) {   // waiting for the car to come to a stop; the player stands and watches it
       if (!jAlive(v)) { abortJack("The car drove off."); return; }
@@ -438,17 +446,29 @@ export function createTripFlow(env, o) {
     }
     if (player && !jk.claim.ok) { abortJack(jk.claim.text); return; }
     const cl = player ? jk.claim : null;
-    let d2 = null; try { d2 = o.makeStolen(cl ? { id: v.id, tint: v.tint, color: cl.carColor, model: cl.car, veh: cl.veh } : { id: v.id, tint: v.tint, color: v.color }); } catch { d2 = null; }
+    const leaveId = own && !S.carLost ? "left" + (leftN + 1) : null;   // a car of yours standing here: it stays, drawn where it is (the page moves its model aside under this id)
+    let d2 = null; try { d2 = o.makeStolen({ ...(cl ? { id: v.id, tint: v.tint, color: cl.carColor, model: cl.car, veh: cl.veh } : { id: v.id, tint: v.tint, color: v.color }), leave: leaveId, left: v.left ? v.id : null }); } catch { d2 = null; }
     if (!d2) { abortJack("You cannot take this car."); return; }
+    if (leaveId) leaveOwn(leaveId); else if (S.carLost) { lost = null; S.carLost = false; }   // (a car another player took off you is not in this world any more: nothing to leave)
     // from here on it is the player's: the same car, in the same place, now under the own-car physics, standing still until they are in it
     mode = "car"; kind = "car"; ownCar = true; vehicleTrip = true; dims = d2;
     follower = createRoadFollower(graph, d2.wheels?.length ? d2.wheels : defaultContacts(d2.len, d2.wid));
     own = Object.assign(createCar({ x: v.x, z: v.z, ang: Math.atan2(v.hx, v.hz) }), { len: d2.len ?? v.len, wid: d2.wid ?? v.wid, kind, P: carProfile(d2.id), lv: 0, h: 0, slope: 0, air: createAir() });
     if (player) { takenPlayers.add(v.id); world.removeBody("veh" + v.id); othersBodies.delete("veh" + v.id); S.stolenVeh = cl.veh; try { o.onPlayerCarTaken?.(v); } catch { /* the page hides the other car: informational */ } notice(`You took ${cl.victim ?? "their"}${cl.victim ? "'s" : ""} car.`); }
+    else if (v.left) { v.taken = true; world.removeBody("veh" + v.id); sim.removeExternal("veh" + v.id); leftCars = leftCars.filter((c) => c !== v); }   // a car left here earlier in this trip: it is driven again, nothing new is made
     else if (empty) { v.taken = true; takenIds.add(v.id); world.removeBody("veh" + v.id); parkedAct = parkedAct.filter((c) => c !== v); } else sim.remove(v);   // a parked car leaves the street; a driven one leaves the traffic
     jk.veh = null; own.v = 0; own.pen = ownProbe(own.x, own.z, own.hx, own.hz)?.pen ?? 0; follower.reset(own); publishOwn();
-    free = true; S.stolen = true; S.canJack = false; walker.ignore = new Set(["own"]);
+    free = true; S.stolen = !(v.left && v.mine); if (!player) S.stolenVeh = v.left ? v.stolenVeh ?? "" : ""; S.canJack = false; S.openCar = ""; walker.ignore = new Set(["own"]);   // your own car, got back into, is yours again (saved where you leave it); any other is not
     jk.victim = empty ? null : createVictim({ car: vBox(own), exit: sp, world, ignore: new Set(["own"]) }); jk.empty = empty; jk.player = player; doorSide = 1; S.vehDoorSide = 1; S.vehDoorK = 0; go("jack");
+  }
+  /** The car the player stood beside (theirs, or one they had taken) stays where it is when they take another: a body in the world, an obstacle to the traffic, and a car Open Car offers again. */
+  function leaveOwn(id) {
+    const mine = ownCar && !S.stolen && !S.stolenVeh;
+    if (mine) { try { o.onCarLeft?.({ x: own.x, z: own.z, hx: own.hx, hz: own.hz, len: own.len, wid: own.wid }, { arrived: reachedPlace() }); } catch { /* the page's save must never stop the game */ } }   // still theirs: saved where it stands
+    const c = { id, role: "parked", kind: "car", left: true, mine, stolenVeh: S.stolenVeh || "", x: own.x, z: own.z, hx: own.hx, hz: own.hz, len: own.len, wid: own.wid, v: 0, y: 0, tint: 0, taken: false, done: false };
+    leftN++; leftCars.push(c); world.setBody("veh" + id, bodyOf(c)); sim.setExternal("veh" + id, { x: c.x, z: c.z, hx: c.hx, hz: c.hz, len: c.len, wid: c.wid, v: 0 });
+    world.removeBody("own"); sim.removeExternal("own"); S.vehDoorK = 0;
+    return c;
   }
   function jackAct(dt) {
     if (jk.empty) {   // an empty car: the door swings open and the player steps in (the ordinary getting in), nobody to pull out
@@ -637,6 +657,7 @@ export function createTripFlow(env, o) {
     S.jackStopping = !!jk?.stopping;
     if ((parkedT -= dt) <= 0) { parkedT = 0.4; syncParked(); }
     S.canExit = S.phase === "drive" && !exitAsk && !S.airborne; S.canEnter = !S.carLost && (S.phase === "afoot" || (S.phase === "roam" && !!own)) && distToCar(walker.x, walker.z) < ENTER_REACH_M; S.canEnterOther = (S.phase === "afoot" || S.phase === "roam") && !S.canEnter && !walker.tumble && !!o.otherCar?.(walker.x, walker.z); S.canClose = S.phase === "afoot" && S.vehDoorK > 0.02 && doorTarget === 1;
+    S.openCar = openCarAction(S); S.openSide = S.openCar === "jack" ? S.jackSide : 1;   // the one thing Open Car (the button, E / F) does now: lib3d/openCar.js
     // the person
     person.x = walker.x; person.z = walker.z; person.hx = walker.hx; person.hz = walker.hz; S.speed = S.phase === "drive" ? own.v : S.phase === "ride" && hero ? hero.v : walker.speed;
     if (!person.seated && S.phase !== "board") sim.setExternal("player", { x: walker.x, z: walker.z, hx: walker.hx, hz: walker.hz, len: 0.6, wid: 0.6, v: walker.speed }); else sim.removeExternal("player");
@@ -652,7 +673,7 @@ export function createTripFlow(env, o) {
    */
   const reachedPlace = () => S.pay !== "none" || ["door", "enter", "inside", "leave", "roam"].includes(S.phase);
   function carLeft() {
-    if (!own || !ownCar || S.carLost || S.stolenVeh || S.phase === "drive" || exitAsk) return;   // (a car taken from another player is never saved as this player's parked car: it is not theirs)
+    if (!own || !ownCar || S.carLost || S.stolen || S.stolenVeh || S.phase === "drive" || exitAsk) return;   // (a car taken from anyone, a traffic driver included, is never saved as this player's own parked car)   // (a car taken from another player is never saved as this player's parked car: it is not theirs)
     try { o.onCarLeft?.({ x: own.x, z: own.z, hx: own.hx, hz: own.hz, len: own.len, wid: own.wid }, { arrived: reachedPlace() }); } catch { /* the page's save must never stop the game */ }
   }
   function finishEnter() { if (S.entered) return; S.entered = true; holdT = 0; world.removeBody(LEAF_ID); carLeft(); go("inside"); o.onEnter?.(); }
@@ -720,6 +741,7 @@ export function createTripFlow(env, o) {
   function dispose() {
     if (jk?.veh) jk.veh.hold = false;
     for (const c of parkedAct) world.removeBody("veh" + c.id); parkedAct = []; for (const id of othersBodies) world.removeBody(id); othersBodies = new Set();
+    for (const c of leftCars) { world.removeBody("veh" + c.id); sim.removeExternal("veh" + c.id); } leftCars = [];
     carLeft(); S.ended = true; sim.removeExternal("player"); sim.removePerson("player"); sim.removeExternal("own"); world.removeBody("own"); world.removeBody(LEAF_ID);
     if (hero) { if (departed) hero.role = "npc"; else sim.remove(hero); }
   }
@@ -729,5 +751,5 @@ export function createTripFlow(env, o) {
   if (o.roam && o.roamPose) roamAt(o.roamPose, o.roam);   // the home screen's exact pose: on foot right there, no walk out of the door
   else if (o.roam) exitBuilding(o.roam);
   if (o.autoEnter && own && S.phase === "roam") startReenter();   // restarted beside the car they chose: they walk to its door and get in   // a trip that begins on the doorstep: the person walks out of the door at once (o.roam is the building's portal)
-  return { update, dispose, state: S, loseCar, get parked() { return parkedAct; }, get parkedAll() { return parkedAll; }, roamAt, get free() { return free; }, get roaming() { return S.phase === "roam"; }, exitBuilding, walker, person, get plan() { return plan; }, pressDoor, enterNow, retarget: retargetTrip, stopAuto, get doorFrame() { return dframe; }, get hero() { return hero; }, get approachDoor() { return approachDoor ?? plan.doorIn; }, get own() { return own; }, get victim() { return jk?.victim?.V ?? null; }, get kind() { return kind; }, get vehicle() { return own ?? hero; }, eta: () => S.eta, remainMetres, cancel: () => end("cancelled"), get driving() { return S.phase === "drive"; } };
+  return { update, dispose, state: S, loseCar, get parked() { return parkedAct; }, get leftCars() { return leftCars; }, get parkedAll() { return parkedAll; }, roamAt, get free() { return free; }, get roaming() { return S.phase === "roam"; }, exitBuilding, walker, person, get plan() { return plan; }, pressDoor, enterNow, retarget: retargetTrip, stopAuto, get doorFrame() { return dframe; }, get hero() { return hero; }, get approachDoor() { return approachDoor ?? plan.doorIn; }, get own() { return own; }, get victim() { return jk?.victim?.V ?? null; }, get kind() { return kind; }, get vehicle() { return own ?? hero; }, eta: () => S.eta, remainMetres, cancel: () => end("cancelled"), get driving() { return S.phase === "drive"; } };
 }
