@@ -1,16 +1,14 @@
 // components/HomeWorld.js
 // The home screen's world: the player's own house, yard and garage exactly as the map draws them (the same scene, the same lot beside the real road), with the player standing inside the house.
 // They walk about indoors, step out through the front door, walk to the garage, get into their car and drive out of the gate onto the main road, all in the one scene with no loading between.
-// Two views, switched by the player (and remembered): "Behind you" (third person, the roof melts away while you are inside) and "Cutaway" (from above, roof off, the whole inside in view).
+// The view is third person ("Behind you": the roof melts away while you are inside); a remembered "cutaway" choice from before is still honoured. The home screen has no button row: the activity sheet is its only overlay.
 // The room scene (components/RoomStage.js) is still used for Buy mode (moving furniture) and for going to sleep.
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
-import { useRouter } from "next/navigation";
 import TripHud from "./TripHud";
 import HomeActivityPanel from "./HomeActivityPanel";
 import { listActivities, tapChoices } from "@/lib/homeActivities.js";
-import { Icon } from "./Icon";
 import { loadCampusData } from "../lib3d/campusData.js";
 import { loadHomeOption, forgetHomeOption } from "@/lib/homeOption.js";
 import { game, useGame } from "@/lib/gameStore";
@@ -28,17 +26,17 @@ const readView = () => { try { return localStorage.getItem(VIEW_KEY) === "cutawa
  * onHomeAction(name) a cooked / rested / eaten activity finished (the server applies it: { failed } when refused); sleepBedId the bed the server says the player is asleep in; apiRef receives { start(id, { itemId }), stop() }.
  */
 export default function HomeWorld({ onAsleep = null, onWakeTap = null, onSleepCancel = null, onHomeAction = null, sleepBedId = null, apiRef = null }) {
-  const router = useRouter(), g = useGame(), ch = g?.character;
-  const [data, setData] = useState(null), [hm, setHm] = useState(null), [ready, setReady] = useState(false), [trip, setTrip] = useState(null), [st, setSt] = useState(null), [view, setView] = useState(readView), [failed, setFailed] = useState(false);
+  const g = useGame(), ch = g?.character;
+  const [data, setData] = useState(null), [hm, setHm] = useState(null), [ready, setReady] = useState(false), [trip, setTrip] = useState(null), [st, setSt] = useState(null), [view] = useState(readView), [failed, setFailed] = useState(false);
   const input = useRef({}).current, miniRef = useRef(null), previewRef = useRef(null), tripApi = useRef(null), parkP = useRef(null), viewRef = useRef(view), chRef = useRef(ch), startedAt = useRef(0);
   viewRef.current = view; chRef.current = ch;
-  const [panel, setPanel] = useState(false), [filter, setFilter] = useState(null), [meals, setMeals] = useState(0), pendingItem = useRef(null), cbs = useRef({}); cbs.current = { onAsleep, onWakeTap, onSleepCancel, onHomeAction };
+  const [panel, setPanel] = useState(true), [filter, setFilter] = useState(null), [meals, setMeals] = useState(0), pendingItem = useRef(null), cbs = useRef({}); cbs.current = { onAsleep, onWakeTap, onSleepCancel, onHomeAction };
   const items = hm?.items ?? [], room = hm?.room ?? null, act = st?.act ?? null;
   const ctx = { energy: ch?.energy ?? 0, sleeping: !!sleepBedId, busy: !!act, meals };
   const list = useMemo(() => (room ? listActivities({ items, room, ctx }) : []), [room, items, ctx.energy, ctx.sleeping, ctx.busy, meals]); // eslint-disable-line react-hooks/exhaustive-deps
   const startAct = (id, why = null, itemId = pendingItem.current) => {
     if (why) { toast.error(why); return { ok: false, why }; }
-    const r = tripApi.current?.startActivity?.(id, { itemId }) ?? { ok: false, why: "Your home is still opening." }; if (!r.ok) toast.error(r.why || "You cannot do that right now."); else { setPanel(false); setFilter(null); pendingItem.current = null; } return r;
+    const r = tripApi.current?.startActivity?.(id, { itemId }) ?? { ok: false, why: "Your home is still opening." }; if (!r.ok) toast.error(r.why || "You cannot do that right now."); else { setFilter(null); pendingItem.current = null; } return r;
   };
   const stopAct = () => { if (act?.sleep && act.stage !== "walk") cbs.current.onWakeTap?.(); else tripApi.current?.stopActivity?.(); };
   useEffect(() => { if (apiRef) apiRef.current = { start: (id, o) => startAct(id, null, o?.itemId ?? null), stop: (why) => tripApi.current?.stopActivity?.(why ?? "wake") }; return () => { if (apiRef) apiRef.current = null; }; });
@@ -92,9 +90,9 @@ export default function HomeWorld({ onAsleep = null, onWakeTap = null, onSleepCa
   useEffect(() => { try { localStorage.setItem(VIEW_KEY, view); } catch { /* the choice is just not remembered */ } tripApi.current?.setHomeView?.(view); }, [view]);
   useEffect(() => { document.body.dataset.trip = "1"; return () => { delete document.body.dataset.trip; }; }, []);
 
-  // Home activities (the button and the panel) exist only while the player is physically inside the house, never in the yard, the garage or a car.
+  // Home activities (the sheet and its green button) exist only while the player is physically inside the house, never in the yard, the garage or a car.
   const indoors = !!st?.indoors;
-  useEffect(() => { if (!indoors) { setPanel(false); setFilter(null); pendingItem.current = null; } }, [indoors]);
+  useEffect(() => { if (!indoors) { setPanel(true); setFilter(null); pendingItem.current = null; } }, [indoors]);
   const loading = !trip || !st;
   return (
     <div className="hw" data-view={view}>
@@ -104,16 +102,6 @@ export default function HomeWorld({ onAsleep = null, onWakeTap = null, onSleepCa
       {loading && !failed && <div className="hw-loading" role="status" aria-busy="true"><span className="rs-spin" />Opening your home</div>}
       {failed && <div className="hw-loading hw-err" role="alert"><span>Your home could not open right now.</span><button type="button" className="hw-btn" onClick={() => setFailed(false)}>Try again</button></div>}
       {trip && st && (indoors || act) && <HomeActivityPanel list={list} act={act} filter={filter} open={panel} onOpen={() => setPanel(true)} onClose={() => { setPanel(false); setFilter(null); }} onStart={(id, why) => startAct(id, why ?? null)} onStop={stopAct} />}
-      {trip && st && (
-        <div className="hw-tools" role="toolbar" aria-label="Home">
-          <div className="hw-seg" role="group" aria-label="View">
-            <button type="button" aria-pressed={view === "chase"} onClick={() => setView("chase")}><Icon name="person" size={16} /> Behind you</button>
-            <button type="button" aria-pressed={view === "cutaway"} onClick={() => setView("cutaway")}><Icon name="hostel" size={16} /> Cutaway</button>
-          </div>
-          {room && !act && indoors && <button type="button" className="hw-btn" aria-expanded={panel} onClick={() => { setFilter(null); pendingItem.current = null; setPanel((v) => !v); }}><Icon name="home" size={16} /> Activities</button>}
-          <button type="button" className="hw-btn" onClick={() => router.push("/map")}><Icon name="map" size={16} /> Map</button>
-        </div>
-      )}
     </div>
   );
 }

@@ -37,7 +37,7 @@ t("the map card and travel sheet only list activities for open-air places", () =
 });
 t("home activities are offered only while inside the house", () => {
   assert.ok(travel.includes("indoors: !!home?.inside"));
-  assert.ok(home.includes("{room && !act && indoors && <button"));
+  assert.ok(!home.includes("hw-tools"), "the home screen has no button row");
   assert.ok(home.includes("(indoors || act) && <HomeActivityPanel"));
 });
 console.log(`activity-visibility: ${n} checks passed`);
