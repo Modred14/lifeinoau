@@ -180,7 +180,7 @@ export default function MapPage() {
   const tripGuard = (id) => (isClub(id) && !clubStatus(serverTime()).open ? closedMessage(clubOf(id)) : null);
   async function pay() { // the vehicle has stopped: the fare leaves the wallet now, and you are at the new place
     const t = tripRef.current; if (!t) return false; const fare = fareKobo(t.mode);
-    const res = await run({ key: "trip:" + t.id + ":" + t.to, sensitive: fare > 0n, pending: "Paying the fare…", ok: fare > 0n ? `Paid ${naira(fare.toString())} · ${MODE_INFO[t.mode].name}` : undefined, sound: "coin", request: () => call("/api/travel", { to: t.to, mode: t.mode, requestId: crypto.randomUUID() }),
+    const res = await run({ key: "trip:" + t.id + ":" + t.to, sensitive: fare > 0n, pending: "Paying the fare…", ok: fare > 0n ? `Paid ${naira(fare.toString())} · ${MODE_INFO[t.mode].name}` : undefined, sound: "coin", request: () => call("/api/travel", { to: t.to, mode: t.mode, requestId: t.id }),   // the TRIP's id is the request id: a retry, a refresh or a reconnect in the middle of paying is the same request to the server (lib/travelService.js travel: one fare per request id), never a second fare
       effects: [{ store: game, patch: (x) => ({ ...cash(-fare)(x), character: { ...x.character, placeId: t.to } }) }] });
     return !res.failed;
   }

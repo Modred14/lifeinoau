@@ -62,6 +62,8 @@ export default function TripHud({ trip, placeName, st, input, miniRef, previewRe
         </button>
         {showSpeed && <div className="th-speed" aria-label={`${st.speed} kilometres per hour${steering ? ", gear " + (gear === "R" ? "reverse" : "drive") : ""}`}><b className="num">{st.speed}</b><small>km/h</small>{steering && <em data-gear={gear} aria-hidden="true">{gear}</em>}</div>}
       </div>
+      {st?.skipReady && (<button type="button" className="th-btn th-skip" data-sound="none" onClick={() => { input.skip = true; playSound("tap"); }}><Icon name="skip" size={18} weight="bold" /> Skip Ride</button>)}
+      <div className="th-skipfade" aria-hidden="true" style={{ opacity: st?.skipFade ?? 0 }} />
       {st?.auto && (<button type="button" className="th-btn th-stop" data-sound="none" onClick={() => { input.stop = true; playSound("tap"); }}><Icon name="close" size={18} weight="bold" /> Stop walking</button>)}
       {doorOn && st.door === "closed" && st.canOpen && (<button type="button" className="th-btn th-act-btn th-opendoor" data-sound="none" onClick={() => { input.door = true; playSound("tap"); }}><Icon name="door" size={20} weight="bold" /> Open Door</button>)}
       {doorOn && st.door === "open" && st.canGoIn && (<button type="button" className="th-btn th-act-btn th-opendoor" data-sound="none" onClick={() => { input.goin = true; playSound("tap"); }}><Icon name="door" size={20} weight="bold" /> Go in</button>)}

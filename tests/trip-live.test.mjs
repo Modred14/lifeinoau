@@ -35,7 +35,7 @@ for (let i = 0; i < 40 && trips < 24; i++) {
     const sim = createTrafficSim({ graph: svc.graph, world: svc.world, focus: () => a, rnd }), guide = createGuide({ nav: svc.nav, graph: svc.graph, plan });
     let end = null; const flow = createTripFlow({ svc, sim }, { plan, onArrive: () => true, onEnter() {}, onEnd: (w) => { end = w; }, onNotice() {} });
     const revs = new Set(), kinds = new Set(); let t = 0, shown = 0;
-    while (t < 300 && !end && flow.state.phase !== "inside") {
+    while (t < 900 && !end && flow.state.phase !== "inside") {
       flow.update(1 / 30, doorWalk(flow)); sim.update(1 / 30); t += 1 / 30;
       if (flow.state.canOpen) flow.pressDoor(); else if (flow.state.canGoIn) flow.enterNow();   // doors never open by themselves: the player presses Open Door, then goes in
       const c = ctxFor(flow, plan), g = guide.update(1 / 30, c);
@@ -81,18 +81,19 @@ assert.ok(trips >= 18, "enough trips: " + trips);
 }
 
 // 5. the fare: settled in the background
+const seeded = (n) => () => (n = (n * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
 function runToDoor(onArrive) {
-  const a = places[3], b = places[40], plan = planTrip(svc, { from: a, to: b, mode: "keke", driver: true }), sim = createTrafficSim({ graph: svc.graph, world: svc.world, focus: () => a, rnd });
+  const a = places[3], b = places[40], plan = planTrip(svc, { from: a, to: b, mode: "keke", driver: true }), sim = createTrafficSim({ graph: svc.graph, world: svc.world, focus: () => a, rnd: seeded(77) });   // every run meets the same traffic: a ride is driven by the live traffic now, so runs only compare when the traffic is the same
   const ev = { end: null, entered: false, t: 0, doorAt: null, arrivedAt: null }; const flow = createTripFlow({ svc, sim }, { plan, onArrive: () => { ev.arrivedAt = ev.t; return onArrive(ev); }, onEnter() { ev.entered = true; }, onEnd: (w) => { ev.end = w; }, onNotice() {} });
   const step = () => { if (flow.state.canOpen) flow.pressDoor(); else if (flow.state.canGoIn) flow.enterNow(); flow.update(1 / 30, doorWalk(flow)); sim.update(1 / 30); ev.t += 1 / 30; if (flow.state.phase === "door" && ev.doorAt == null) ev.doorAt = ev.t; };
   return { flow, ev, step };
 }
 { // instant answer: the baseline
-  const { flow, ev, step } = runToDoor(() => true); while (ev.t < 300 && !ev.end && !ev.entered) step(); assert.ok(ev.entered && !ev.end, "a paid trip goes in"); var baseDoor = ev.doorAt;
+  const { flow, ev, step } = runToDoor(() => true); while (ev.t < 900 && !ev.end && !ev.entered) step(); assert.ok(ev.entered && !ev.end, "a paid trip goes in"); var baseDoor = ev.doorAt;
 }
 { // a server that has not answered: the traveller still steps out and walks to the door at the same moment; only entering waits
   let settle; const { flow, ev, step } = runToDoor(() => new Promise((r) => { settle = r; }));
-  while (ev.t < 300 && !ev.end && flow.state.phase !== "door") step(); assert.equal(flow.state.phase, "door", "reached the door with the fare still unanswered"); assert.ok(Math.abs(ev.doorAt - baseDoor) < 0.25, `a slow server did not hold the walk up (${ev.doorAt.toFixed(2)} s vs ${baseDoor.toFixed(2)} s)`);
+  while (ev.t < 900 && !ev.end && flow.state.phase !== "door") step(); assert.equal(flow.state.phase, "door", "reached the door with the fare still unanswered"); assert.ok(Math.abs(ev.doorAt - baseDoor) < 0.25, `a slow server did not hold the walk up (${ev.doorAt.toFixed(2)} s vs ${baseDoor.toFixed(2)} s)`);
   for (let i = 0; i < 30 * 12; i++) step(); assert.equal(ev.entered, false, "does not go in before the server has answered"); assert.equal(flow.state.pay, "pending"); assert.equal(ev.end, null);
   settle(true); await Promise.resolve(); for (let i = 0; i < 30 * 8 && !ev.entered; i++) step(); assert.ok(ev.entered && !ev.end, "goes in once the fare is confirmed"); assert.equal(flow.state.pay, "paid");
 }
@@ -100,11 +101,11 @@ await refused();
 async function refused() {
   { // the server refuses while the traveller is still walking: the trip ends as failed, no one goes in
     let settle; const { flow, ev, step } = runToDoor(() => new Promise((r) => { settle = r; }));
-    while (ev.t < 300 && !ev.end && flow.state.phase !== "walk" && flow.state.phase !== "alight") step(); settle(false); await Promise.resolve(); await Promise.resolve(); for (let i = 0; i < 60; i++) step();
+    while (ev.t < 900 && !ev.end && flow.state.phase !== "walk" && flow.state.phase !== "alight") step(); settle(false); await Promise.resolve(); await Promise.resolve(); for (let i = 0; i < 60; i++) step();
     assert.equal(ev.end, "failed"); assert.equal(ev.entered, false, "a refused fare never gets you inside");
   }
   { // the request itself fails (network down): the same safe outcome
-    const { ev, step } = runToDoor(() => Promise.reject(new Error("offline"))); while (ev.t < 300 && !ev.end && !ev.entered) step(); await Promise.resolve(); for (let i = 0; i < 90 && !ev.end; i++) step();
+    const { ev, step } = runToDoor(() => Promise.reject(new Error("offline"))); while (ev.t < 900 && !ev.end && !ev.entered) step(); await Promise.resolve(); for (let i = 0; i < 90 && !ev.end; i++) step();
     assert.equal(ev.end, "failed"); assert.equal(ev.entered, false);
   }
   console.log(`live trip passed: ${trips} vehicle trips (route always from the traveller), off-route replans, own-car replan, background fare (slow, refused, failed)`);

@@ -124,6 +124,8 @@ export default function CampusMap({ youId = null, trip = null, tripInput = null,
         box.current.dataset.trip = "1";
         handle = await startTrip({ stage: a.stage, campus: a.campus, light: a.light, data: a.data }, { ...trip, input: tripCb.current.tripInput ?? {}, miniCanvas: () => tripCb.current.getMini?.() ?? null, previewCanvas: () => tripCb.current.getPreview?.() ?? null,
           // taking another player's car: the server decides (one thief wins; it is never retried, a second claim must not follow a first). The answer is { ok, veh, car, carColor, victim } or { ok: false, text }.
+          // Skip Ride: tell the server so the fare can be accepted for a ride finished sooner than the road allows (lib/travelService.js tripSkip). A few tries: it is what the later payment rests on; the ride itself never waits for it.
+          onSkip: () => { call("/api/travel", { action: "skip" }, { timeout: 6000, retries: 2 }); },
           claimPlayerCar: async (t) => { const r = await call("/api/travel", { action: "carjack", target: t.short }, { timeout: 6000, retries: 0 }); return r?.failed || !r?.ok ? { ok: false, text: r?.aborted ? "" : r?.error || "You cannot take this car." } : r; },
           onState: (st) => { const on = st.mode === "trek" ? ["trek", "walk", "door", "roam"].includes(st.phase) : !!st.ownCar && ["drive", "afoot", "roam"].includes(st.phase); if (box.current) { if (on) box.current.dataset.tags = "1"; else delete box.current.dataset.tags; } /* inside a building the player is counted there (docs/BUILDING-OCCUPANCY.md), not also standing on the road: the road reports stop at the door and start again when they come out */ if (sync && (st.phase === "inside") !== wasIn) { wasIn = st.phase === "inside"; try { if (wasIn) sync.stop({ clear: true }); else sync.start(); } catch { /* best effort */ } } tripCb.current.onTripState?.(st); }, onNotice: (m) => tripCb.current.onTripNotice?.(m), onArrive: () => tripCb.current.onTripArrive?.() ?? true, onEnter: () => { entered = true; tripCb.current.onTripEnter?.(); }, holdEnter: () => tripCb.current.tripHoldEnter?.() ?? false, onEnd: end });
         try { performance.mark("oau:trip-ready"); } catch {} if (dead) { handle?.dispose(); return; } tripRef.current = handle; if (tripExit) tripExit.current = () => handle.exitBuilding(); if (tripApi) tripApi.current = handle; tripCb.current.onTripReady?.();   // the page walks the player out of the building through here: the world stays, nothing reloads
@@ -133,7 +135,7 @@ export default function CampusMap({ youId = null, trip = null, tripInput = null,
         const quick = { timeout: 6000, retries: 0 };
         sync = createTripSync({
           getPose: () => poseFrom(handle.pos(), trip.mode),   // what is moving: the vehicle while you are in it, otherwise just you on foot
-          send: (p, { signal }) => call("/api/travel", { action: "trip", x: p.x, z: p.z, h: p.h, mode: p.mode, ...(p.veh ? { veh: p.veh } : {}) }, { ...quick, signal }),
+          send: (p, { signal }) => call("/api/travel", { action: "trip", x: p.x, z: p.z, h: p.h, mode: p.mode, ...(p.veh ? { veh: p.veh } : {}), ...(trip.mode === "car" && trip.driver ? { drv: true } : {}) }, { ...quick, signal }),
           fetchRoad: ({ signal }) => call("/api/travel?road=1", undefined, { ...quick, signal }),
           // the trip's end, with a report number above every report of this trip: a report that was still on its way can never put the player back on the road
           clear: (seq) => call("/api/travel", { action: "trip", seq }, quick),

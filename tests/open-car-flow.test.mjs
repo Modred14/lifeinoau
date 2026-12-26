@@ -41,10 +41,10 @@ function rig() {
   assert.ok(until(() => S.phase === "afoot", 30, { exit: true }), "and gets out of it again (afoot, door open)");
   return { sim, flow, S, tick, until, made, left, parkedSaves };
 }
-/** Put the player beside the driver's door of a parked car that is within 60 m of their own car and has room there. */
+/** Put the player beside the driver's door of a parked car that is within 140 m of their own car (the street layout decides how many stand close: widened from 60 m, which rested on a single car) and has room there. */
 function besideParked(R, skip = new Set()) {
   const own = R.flow.own; R.tick();   // (the parked cars near the own car exist as bodies)
-  const cand = R.flow.parkedAll.filter((c) => !skip.has(c.id) && !c.taken && hyp(c.x - own.x, c.z - own.z) < 60 && hyp(c.x - own.x, c.z - own.z) > 10).find((c) => { const o = c.wid / 2 + 0.7; return free(c.x + c.hz * o + c.hx * 1.3, c.z - c.hx * o + c.hz * 1.3); });
+  const cand = R.flow.parkedAll.slice().sort((p, q) => hyp(p.x - own.x, p.z - own.z) - hyp(q.x - own.x, q.z - own.z)).filter((c) => !skip.has(c.id) && !c.taken && hyp(c.x - own.x, c.z - own.z) < 140 && hyp(c.x - own.x, c.z - own.z) > 10).find((c) => { const o = c.wid / 2 + 0.7; return free(c.x + c.hz * o + c.hx * 1.3, c.z - c.hx * o + c.hz * 1.3); });
   if (!cand) return null;
   const o = cand.wid / 2 + 0.7; R.flow.walker.place(cand.x + cand.hz * o + cand.hx * 1.3, cand.z - cand.hx * o + cand.hz * 1.3); R.flow.walker.hx = -cand.hz; R.flow.walker.hz = cand.hx;
   for (let i = 0; i < 20; i++) R.tick();

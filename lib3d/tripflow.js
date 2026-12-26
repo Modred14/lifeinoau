@@ -21,7 +21,8 @@
 import { Walker, WALK_R } from "./walker.js";
 import { KINDS, doorPoint, toWorld, rideProfile } from "./trafficsim.js";
 import { remainingSecs } from "./tripplan.js";
-import { INTRO_SECONDS, BOARD_SECONDS, ALIGHT_SECONDS, CAR_BOARD_SECONDS, CAR_ALIGHT_SECONDS, EXIT_STOP_SPEED, EXIT_REFUSE_SPEED } from "../lib/travel.js";
+import { INTRO_SECONDS, BOARD_SECONDS, ALIGHT_SECONDS, CAR_BOARD_SECONDS, CAR_ALIGHT_SECONDS, EXIT_STOP_SPEED, EXIT_REFUSE_SPEED, SKIP_AFTER } from "../lib/travel.js";
+import { skipLanding, SKIP_FADE_OUT, SKIP_HOLD_MIN, SKIP_FADE_IN, SKIP_PRELOAD_MAX, SKIP_MIN_REMAIN_M } from "../lib/rideProfiles.js";
 import { boxesOverlap } from "./collide.js";
 import { createCar, stepCar, gentleStop, carProfile, CAR } from "./carphysics.js";
 import { carMaskAt } from "./roadgraph.js";
@@ -62,9 +63,9 @@ export function createTripFlow(env, o) {
   const driven = !!plan.driven; let ownCar = mode === "car" && !plan.driven, vehicleTrip = mode !== "trek", kind = plan.kind;
   const walker = new Walker(world, nav, { x: plan.start.x, z: plan.start.z, hx: 0, hz: 1 });
   const S = { phase: "intro", t: 0, time: 0, eta: plan.secs, notice: null, ended: false, entered: false, pay: "none", doorK: 0, boardK: 0, alightK: 0, speed: 0, vehDoorK: 0, vehDoorSide: -1, seatK: 0, exiting: false, canExit: false, canEnterOther: false, canEnter: false, canClose: false, canJack: false, jackSide: 0, openCar: "", openSide: 0, jackStage: "", jackStopping: false, carLost: false, stolenVeh: "", stolen: false,
-    door: "closed", hinge: "left", canOpen: false, canGoIn: false, auto: false, target: 0, hits: 0, down: false, struck: 0 };   // door: "closed" | "back" | "opening" | "open" | "closing"
+    skipReady: false, skipFade: 0, skipStage: "", skipJumps: 0, skipUsed: false, door: "closed", hinge: "left", canOpen: false, canGoIn: false, auto: false, target: 0, hits: 0, down: false, struck: 0 };   // door: "closed" | "back" | "opening" | "open" | "closing"
   let free = !!o.free;   // a free drive: your own car on the road with no destination yet (leaving your compound). Nothing is "arrived at" until a place is chosen (retarget).
-  let hero = null, own = null, inProf = null, heroT = 0, spawnAt = 0, spawnTries = 0, waitedForVehicle = 0, boardFrom = null, alightTo = null, lastEta = -1, retargeted = false, approachDoor = null, departed = false, alightFrom = null;
+  let hero = null, own = null, inProf = null, heroT = 0, rideMoveT = 0, rideMoveWall = null, skipSt = null, spawnAt = 0, spawnTries = 0, waitedForVehicle = 0, boardFrom = null, alightTo = null, lastEta = -1, retargeted = false, approachDoor = null, departed = false, alightFrom = null;
   let dframe = null, dBack = null, dHeld = 0, dStall = 0, dT = 0, arrivals = 0, enterSecs = ENTER_SECONDS, enterPts = null;
   let leave = null, roamArmed = false, holdT = 0;   // leave: { portal, secs } while coming out of a building
   let doorSide = -1, doorStart = 0, doorTarget = 0, closeAsk = false, exitAsk = false, exitTo = null, exitArrival = false, exitSeat = null, reTo = null;
@@ -85,9 +86,9 @@ export function createTripFlow(env, o) {
     }
     const r = plan.inbound ?? graph.makeRoute([{ kind: "lane", id: plan.pick.lane.id, s0: Math.max(0, plan.pick.s - 3), s1: plan.pick.s }], plan.opts); if (!r) return false;
     const p0 = r.path.at(0, {}); const need = (dims?.len ?? def.len) + 4; if (!sim.spotFree(p0.x, p0.z, need)) { sim.clearSpot(p0.x, p0.z, need); if (!sim.spotFree(p0.x, p0.z, need) && spawnTries++ < 30) return false; }   // other traffic parked on the spot moves on at once, so the approach is never held up
-    hero = sim.addHero(kind, r, { v: 0, len: dims?.len, wid: dims?.wid, cruise: plan.profile.cruise, aMax: plan.profile.accel, brake: plan.profile.brake }); hero.ignoreExt = new Set(["player"]);
-    // the vehicle comes up the road in the time the approach lasts, whatever the distance (the walk to it is never longer than that)
-    inProf = rideProfile(r, plan.params, Math.max(0.5, plan.tVeh)); hero.kinematic = true; heroT = 0; return true;
+    hero = sim.addHero(kind, r, { v: plan.inV0 ?? 0, len: dims?.len, wid: dims?.wid, cruise: plan.profile.cruise, aMax: plan.profile.accel, brake: plan.profile.brake }); hero.ignoreExt = new Set(["player"]);
+    // the vehicle comes up the road at a real pace, already rolling, and brakes to a stop at the kerb (its recorded motion, played kinematically so it arrives exactly where and when the plan says)
+    inProf = rideProfile(r, plan.params, null, plan.inV0 ?? 0); hero.kinematic = true; heroT = 0; return true;
   }
   const stoppedAtPickup = () => hero && hero.v < 0.2 && (ownCar || hero.s >= hero.route.len - 0.9);   // your own car is already parked there
 
@@ -227,7 +228,7 @@ export function createTripFlow(env, o) {
   }
   function startRide() {
     if (ownCar) { if (!own) makeOwn(); else { own.v = 0; own.thr = own.brk = 0; } exitAsk = false; S.exiting = false; S.seatK = 1; S.vehDoorK = 0; go("drive"); return; }
-    sim.setRoute(hero, plan.route, {}); hero.hold = false; hero.stopAt = null; hero.kinematic = true; heroT = 0; go("ride");   // played over exactly the ride time the plan promised (plan.rideProf)
+    sim.setRoute(hero, plan.route, {}); hero.hold = false; hero.stopAt = null; hero.kinematic = false; heroT = 0; rideMoveT = 0; rideMoveWall = null; skipSt = null; go("ride");   // DRIVEN by the traffic model (lib3d/trafficsim.js stepVehicle), not played from a recording: it keeps its distance, gives way at junctions, stops for people ahead and brakes for the kerb, at the pace of its profile (lib/rideProfiles.js)
   }
   // Arriving: the fare is settled with the server IN THE BACKGROUND. The traveller does not stand still waiting for the answer: they step out and walk to the door at once
   // (movement is local). The server stays the authority: if it refuses (or the request finally fails) the trip ends as "failed" and the page rolls the player back to where
@@ -568,6 +569,60 @@ export function createTripFlow(env, o) {
   const HIT_PHASES = new Set(["intro", "trek", "approach", "afoot", "walk", "roam"]);
   /** The traffic hit the person on foot: they are thrown (lib3d/impact.js), whatever they were doing is paused, and the walk resumes when they are up. */
   function struckOnFoot(st, by, now) { walker.hit(st, by, now); S.struck++; S.down = true; }
+  /**
+   * Which indicator the driver of a driven vehicle is showing: +1 right, -1 left, 0 none. A real driver signals before a turn (the next junction's turn, from 40 m short of it until it is made) and
+   * to pull in at the kerb (right: traffic keeps right, lib/rideProfiles.js) over the last stretch of the pickup and of the ride. Your own car is yours to signal, so it is always 0.
+   * The turn's direction is read from the connector's own angle (turn > 0 is toward +x, which is the driver's LEFT: x east, z south), not from its label.
+   */
+  const SIGNAL_BEFORE_M = 40, KERB_SIGNAL_M = 55, TURN_MIN = 0.4;
+  function signal() {
+    if (!hero || hero.done || ownCar || (S.phase !== "ride" && S.phase !== "approach")) return 0;
+    const segs = hero.route.segs, here = segs[hero.si];
+    if (here?.kind === "conn") { const t = graph.conns[here.id].turn; if (Math.abs(t) >= TURN_MIN) return t < 0 ? 1 : -1; }
+    for (let i = hero.si + 1; i < segs.length; i++) { const sg = segs[i]; if (sg.start - hero.s > SIGNAL_BEFORE_M) break; if (sg.kind === "conn") { const t = graph.conns[sg.id].turn; if (Math.abs(t) >= TURN_MIN) return t < 0 ? 1 : -1; } }
+    return hero.route.len - hero.s < KERB_SIGNAL_M ? 1 : 0;
+  }
+
+  // ---- Skip Ride ----
+  // Offered SKIP_AFTER seconds after the vehicle actually starts travelling (the clock starts the first moment it moves, not when the ride was booked; it counts the frames' own time and the wall clock `o.clock`,
+  // whichever is further on, so a slow frame rate or a hidden tab never makes it later than five real seconds). Once only. Pressing it: the screen fades out while the destination is preloaded (o.preload), the
+  // vehicle is moved to a real road position SKIP_LANDING_M short of the stopping place while the screen is dark (never inside a junction, other traffic cleared from the stretch it reappears on), the screen fades
+  // back in and the vehicle DRIVES the rest: it approaches at a real pace, slows, signals, pulls in and stops at the kerb exactly as it would have after a full ride. Nothing after that differs: same stop, same
+  // door and exit animation, the fare settled by the same arrive(), so skipping saves time and nothing else.
+  const wall = () => (o.clock ? o.clock() : typeof performance !== "undefined" ? performance.now() / 1000 : 0);
+  const remainingM = () => (hero ? Math.max(0, hero.route.len - hero.s) : 0);
+  function stepRide(dt, inp) {
+    if (rideMoveWall == null && hero.v > 0.3) rideMoveWall = wall();   // it has started travelling: the clock starts now
+    if (rideMoveWall != null) rideMoveT += dt;
+    const moved = rideMoveWall == null ? 0 : Math.max(rideMoveT, wall() - rideMoveWall);
+    S.skipReady = !S.skipUsed && !skipSt && S.pay === "none" && moved >= SKIP_AFTER && remainingM() >= SKIP_MIN_REMAIN_M && !!skipLanding(hero.route, kind === "car" ? "driver" : kind);
+    S.skipStage = skipSt?.stage ?? "";
+    if (inp.skip) skip();
+    if (skipSt) stepSkip(dt);
+  }
+  /** Ask to skip the rest of the ride. False (and nothing happens) unless the button is on offer: it cannot be repeated, started early, or used outside a driven ride. */
+  function skip() {
+    if (S.ended || S.phase !== "ride" || !S.skipReady || skipSt) return false;
+    S.skipUsed = true; S.skipReady = false;
+    skipSt = { stage: "out", t: 0, ready: !o.preload };
+    if (o.preload) { try { Promise.resolve(o.preload({ x: plan.drop.x, z: plan.drop.z, lane: plan.drop.lane?.id })).then(() => { if (skipSt) skipSt.ready = true; }, () => { if (skipSt) skipSt.ready = true; }); } catch { skipSt.ready = true; } }
+    try { o.onSkip?.({ remain: Math.round(remainingM()) }); } catch { /* telling the server is best effort: the ride never depends on it */ }
+    return true;
+  }
+  function stepSkip(dt) {
+    const k = skipSt; k.t += dt;
+    if (k.stage === "out") { S.skipFade = clamp01(k.t / SKIP_FADE_OUT); if (k.t >= SKIP_FADE_OUT) { k.stage = "hold"; k.t = 0; } }
+    else if (k.stage === "hold") { S.skipFade = 1; if (k.t >= SKIP_HOLD_MIN && (k.ready || k.t >= SKIP_PRELOAD_MAX)) { jumpToApproach(); k.stage = "in"; k.t = 0; } }
+    else { S.skipFade = 1 - smooth(k.t / SKIP_FADE_IN); if (k.t >= SKIP_FADE_IN) { S.skipFade = 0; skipSt = null; S.skipStage = ""; } }
+  }
+  /** While the screen is dark: put the vehicle on the road short of the stop, with the traffic that was there cleared from the stretch it will drive. */
+  function jumpToApproach() {
+    const land = skipLanding(hero.route, kind === "car" ? "driver" : kind); if (!land) return;
+    const P = hero.route.path, at = {};
+    for (let m = land.s; m <= hero.route.len; m += 10) { P.at(Math.min(hero.route.len, m), at); sim.clearSpot(at.x, at.z, 16); }   // nobody ambles into the stretch it reappears on (they are gone while it is dark)
+    sim.placeAlong(hero, Math.max(hero.s, land.s), land.v); hero.stillFor = 0; S.skipJumps++;
+  }
+
   function update(dt, inp = {}) {
     if (S.ended) return S; dt = Math.min(dt, 0.25); S.time += dt; S.t += dt;
     const walkIn = { dx: inp.dx ?? 0, dz: inp.dz ?? 0, mag: inp.mag ?? 0, run: !!inp.run };
@@ -582,7 +637,7 @@ export function createTripFlow(env, o) {
         if (gs > 0 && walker.following) walker.glide(dt, gs); else walker.step(dt, walkIn);   // a long way to the kerb is walked at the pace that fits the approach time
         if (walker.off > 8 && walker.mode !== "manual" && walker.following) { const r = nav.plan(walker.x, walker.z, approachDoor.x, approachDoor.z); if (r.ok) walker.follow(r, { goal: approachDoor, tolerance: 0.4 }); }
         if (hero) {
-          if (stoppedAtPickup() && (!hero.kinematic || heroT >= plan.tVeh - 0.05)) { if (!retargeted) { retargeted = true; retarget(); } const d = doorStand(); if (!walker.tumble && Math.hypot(walker.x - d.x, walker.z - d.z) < 0.75) { startBoard(); break; } }
+          if (stoppedAtPickup() && (!hero.kinematic || heroT >= (inProf?.dur ?? plan.tVeh) - 0.05)) { if (!retargeted) { retargeted = true; retarget(); } const d = doorStand(); if (!walker.tumble && Math.hypot(walker.x - d.x, walker.z - d.z) < 0.75) { startBoard(); break; } }
           if (hero.stillFor > 20 && !stoppedAtPickup()) sim.clearAhead(hero);
         }
         if (own && !hero) { const d = doorStand(); if (!walker.tumble && Math.hypot(walker.x - d.x, walker.z - d.z) < 0.75) { startBoard(); break; } if (!walker.following && !walker.tumble) { const r = nav.plan(walker.x, walker.z, d.x, d.z, { ignore: new Set(["own"]) }); if (r.ok) walker.follow(r, { goal: d, tolerance: 0.4, ignore: new Set(["own"]) }); else { notice("You cannot get to your car from here."); end("unreachable"); } } break; }   // a parked car of your own: walk to its door and get in
@@ -597,9 +652,14 @@ export function createTripFlow(env, o) {
         if (S.t >= BOARD_SECONDS) { walker.ignore = null; startRide(); } break; }
       case "ride": {
         if (!hero || hero.done) { notice("The ride ended unexpectedly."); end("failed"); break; }
-        heroT += dt; { const q = plan.rideProf.at(heroT); sim.placeAlong(hero, q.s, q.v); }   // the ride is the recorded motion played over its set time
+        heroT += dt; stepRide(dt, inp);
         { const sp = toWorld(hero, seatLocal()); walker.x = sp.x; walker.z = sp.z; }
-        if (heroT >= plan.rideProf.dur) { sim.placeAlong(hero, hero.route.len, 0); hero.hold = true; arrive(); } break; }
+        // the vehicle has stopped at the kerb (the end of its route): that is the arrival, whether the ride was skipped or ridden to the end
+        if (hero.s >= hero.route.len - 0.9 && hero.v < 0.2 && !skipSt) { hero.v = 0; hero.hold = true; arrive(); break; }
+        // stuck behind something that is not moving (a parked car on the lane, a lock): the traffic ahead moves on, as it does for the pickup; a ride that has taken far too long is brought to its stop
+        if (hero.stillFor > 12) sim.clearAhead(hero);
+        if (heroT > (plan.parts.ride + (plan.parts.stops ?? 0)) * 3 + 90 && !skipSt) { sim.placeAlong(hero, hero.route.len, 0); hero.hold = true; arrive(); }
+        break; }
       case "drive": {
         const { near } = driveOwn(dt, inp), sp = toWorld(own, seatLocal());
         walker.x = sp.x; walker.z = sp.z; walker.vx = walker.vz = 0; walker.speed = 0; walker.hx = own.hx; walker.hz = own.hz; S.seatK = 1; S.vehDoorK = 0; person.seated = true;
@@ -634,7 +694,9 @@ export function createTripFlow(env, o) {
         if (s <= E.l1) { const q = E.l1 ? s / E.l1 : 1; walker.x = E.p0.x + (E.p1.x - E.p0.x) * q; walker.z = E.p0.z + (E.p1.z - E.p0.z) * q; } else { const q = E.l2 ? (s - E.l1) / E.l2 : 1; walker.x = E.p1.x + (E.p2.x - E.p1.x) * q; walker.z = E.p1.z + (E.p2.z - E.p1.z) * q; }
         walker.vx = walker.vz = 0; turnToward(dt, d, e, 10); walker.speed = DOORWAY_MPS; person.visible = s < E.l1 + E.l2 * 0.55; if (k >= 1 && entryReady(dt)) finishEnter(); break; }
       case "leave": { // coming out: the walk in, run backwards. They appear as they pass the wall line, and the control comes back at the exit spot.
-        const k = Math.min(1, S.t / leave.secs), at = portalWalk(leave.portal, k, { leaving: true }), n = leave.portal.door;
+        // a vehicle that has stopped on the exit spot (a queue at the sign or the light beside the door): wait in the doorway for it to move (not for ever), rather than step out inside it
+        let k = Math.min(1, (S.t - leave.wait) / leave.secs); leave.holding = false; if (k >= 1 && leave.wait < LEAVE_WAIT_MAX && vehicleOn(leave.portal.exit)) { leave.wait += dt; leave.holding = true; k = 0.985; }   // (held in the doorway, the person is not an obstacle to the vehicle that has to move off)
+        const at = portalWalk(leave.portal, k, { leaving: true }), n = leave.portal.door;
         walker.x = at.x; walker.z = at.z; walker.vx = walker.vz = 0; turnToward(dt, n.nx, n.nz, 10); walker.speed = DOORWAY_MPS; person.visible = at.passedWall;
         if (k >= 1) { person.visible = true; const e = leave.portal.exit; walker.place(e.x, e.z); walker.speed = 0; walker.hx = e.hx; walker.hz = e.hz; startRoam(); }
         break; }
@@ -660,7 +722,7 @@ export function createTripFlow(env, o) {
     S.openCar = openCarAction(S); S.openSide = S.openCar === "jack" ? S.jackSide : 1;   // the one thing Open Car (the button, E / F) does now: lib3d/openCar.js
     // the person
     person.x = walker.x; person.z = walker.z; person.hx = walker.hx; person.hz = walker.hz; S.speed = S.phase === "drive" ? own.v : S.phase === "ride" && hero ? hero.v : walker.speed;
-    if (!person.seated && S.phase !== "board") sim.setExternal("player", { x: walker.x, z: walker.z, hx: walker.hx, hz: walker.hz, len: 0.6, wid: 0.6, v: walker.speed }); else sim.removeExternal("player");
+    if (!person.seated && S.phase !== "board" && !(S.phase === "leave" && (!person.visible || leave.holding))) sim.setExternal("player", { x: walker.x, z: walker.z, hx: walker.hx, hz: walker.hz, len: 0.6, wid: 0.6, v: walker.speed }); else sim.removeExternal("player");
     // a person on foot can be hit by a moving vehicle (the traffic's and other players' cars); in the scripted moments (boarding, the door, getting out) nobody is, so none of those can be spoilt
     S.down = !!walker.tumble;
     if (!person.seated && person.visible && (HIT_PHASES.has(S.phase) || walker.tumble)) sim.setPerson("player", { x: walker.x, z: walker.z, vx: walker.vx, vz: walker.vz, tumble: walker.tumble, ok: HIT_PHASES.has(S.phase), onStrike: struckOnFoot }); else sim.removePerson("player");
@@ -694,13 +756,19 @@ export function createTripFlow(env, o) {
    * the walk in run backwards, ending on the portal's exit spot; then they are free. The trip itself is never restarted: same plan, same world, same collision, same traffic.
    * Returns { ok: true } or { ok: false, reason }.
    */
+  const LEAVE_WAIT_MAX = 12;   // seconds a person waits in the doorway for a vehicle standing on the exit spot
+  /** Is the exit spot (a little wider than a person) under a vehicle's body? */
+  function vehicleOn(e) {
+    for (const v of sim.vehicles) { if (v.done) continue; const dx = e.x - v.x, dz = e.z - v.z, lon = dx * v.hx + dz * v.hz, lat = -dx * v.hz + dz * v.hx; if (Math.abs(lon) < v.len / 2 + 0.7 && Math.abs(lat) < v.wid / 2 + 0.7) return true; }
+    return false;
+  }
   function exitBuilding(portal) {
     const fresh = S.phase === "intro" && S.t === 0 && !!o.roam;
     if (S.ended || (S.phase !== "inside" && !fresh)) return { ok: false, reason: "phase" };
     if (!portal?.ok || !portal.exit) return { ok: false, reason: "noportal" };
     S.entered = false; S.pay = "none"; arrivals++; holdT = 0; roamArmed = false; enterPts = null; free = true; closeAsk = false;
     dframe = doorFrame(portal.door, portal.hinge); S.hinge = portal.hinge; S.door = "open"; S.doorK = 1; S.canOpen = S.canGoIn = false; setLeaf();   // the door is open, as it was left
-    leave = { portal, secs: Math.max(ENTER_SECONDS, portalLength(portal) / DOORWAY_MPS) };
+    leave = { portal, wait: 0, secs: Math.max(ENTER_SECONDS, portalLength(portal) / DOORWAY_MPS) };
     const a = portal.entrance; walker.cancelRoute(); walker.ignore = null; walker.x = a.x; walker.z = a.z; walker.vx = walker.vz = 0; walker.speed = 0; walker.hx = portal.door.nx; walker.hz = portal.door.nz;
     person.visible = false; go("leave"); return { ok: true };
   }
@@ -751,5 +819,5 @@ export function createTripFlow(env, o) {
   if (o.roam && o.roamPose) roamAt(o.roamPose, o.roam);   // the home screen's exact pose: on foot right there, no walk out of the door
   else if (o.roam) exitBuilding(o.roam);
   if (o.autoEnter && own && S.phase === "roam") startReenter();   // restarted beside the car they chose: they walk to its door and get in   // a trip that begins on the doorstep: the person walks out of the door at once (o.roam is the building's portal)
-  return { update, dispose, state: S, loseCar, get parked() { return parkedAct; }, get leftCars() { return leftCars; }, get parkedAll() { return parkedAll; }, roamAt, get free() { return free; }, get roaming() { return S.phase === "roam"; }, exitBuilding, walker, person, get plan() { return plan; }, pressDoor, enterNow, retarget: retargetTrip, stopAuto, get doorFrame() { return dframe; }, get hero() { return hero; }, get approachDoor() { return approachDoor ?? plan.doorIn; }, get own() { return own; }, get victim() { return jk?.victim?.V ?? null; }, get kind() { return kind; }, get vehicle() { return own ?? hero; }, eta: () => S.eta, remainMetres, cancel: () => end("cancelled"), get driving() { return S.phase === "drive"; } };
+  return { update, dispose, state: S, skip, signal, loseCar, get parked() { return parkedAct; }, get leftCars() { return leftCars; }, get parkedAll() { return parkedAll; }, roamAt, get free() { return free; }, get roaming() { return S.phase === "roam"; }, exitBuilding, walker, person, get plan() { return plan; }, pressDoor, enterNow, retarget: retargetTrip, stopAuto, get doorFrame() { return dframe; }, get hero() { return hero; }, get approachDoor() { return approachDoor ?? plan.doorIn; }, get own() { return own; }, get victim() { return jk?.victim?.V ?? null; }, get kind() { return kind; }, get vehicle() { return own ?? hero; }, eta: () => S.eta, remainMetres, cancel: () => end("cancelled"), get driving() { return S.phase === "drive"; } };
 }

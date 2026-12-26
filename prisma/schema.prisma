@@ -99,6 +99,11 @@ model Character {
   tripSeq            Float? // the sender's counter of the newest road report stored (or trip end): an older report never overwrites a newer one
   tripJackedBy       String         @default("") // id of the player who took this player's car off them on the road (lib/travelService.js carjackPlayer); "" otherwise. Set by ONE atomic update, so only one thief can win; cleared when the victim is told
   tripJackAt         DateTime? // when it happened (the victim is told only if it is recent)
+  tripStartAt        DateTime? // when the current ride (keke, bus, car) began being reported; the fare is refused for a trip that could not honestly have finished since (lib/travelService.js travel)
+  tripStartX         Float? // where that ride began (map metres): how far it had to go is measured from here
+  tripStartZ         Float?
+  tripSkipAt         DateTime? // when the player skipped the rest of this ride (Skip Ride): the server records it, once, and only after the ride has really been travelling for a few seconds
+  tripDriven         Boolean        @default(false) // the current car ride has a hired driver (reported by the browser, honoured only while a driver is really hired): it is held to the hired driver's pace, not your own car's
   // 0-100 stats, clamped in the engine
   health             Int            @default(80)
   energy             Int            @default(90)

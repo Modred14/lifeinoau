@@ -56,6 +56,26 @@ export function lampMaterials() {
  * With no canvas (the headless tests) there is no glow texture and nothing is added.
  */
 let BEAM_GEO = null;
+/**
+ * Turn indicators: an amber lamp at each front and rear corner of a vehicle, sized to it. Returns { setIndicator(side, on) }: side -1 = left, +1 = right (of the driver), 0 = none, `on` the blink phase
+ * (the caller flashes it, about 1.5 times a second, lib3d/travel.js). Left and right have their own material so only the side being signalled lights. Each lamp is a small box that sits
+ * just proud of the body at the corner, so it shows from behind and from the front and costs four meshes per vehicle. Shared geometry stays shared (keepGeometry); the materials are this vehicle's.
+ * `at`: { L, W, y (lamp height), zf, zr (where the front / rear lamps sit along the length), xf, xr (how far from the centre line) }.
+ */
+const IND_GEO = () => (IND ??= new THREE.BoxGeometry(1, 1, 1));
+let IND = null;
+export function addIndicators(root, at) {
+  const mk = () => new THREE.MeshStandardMaterial({ color: "#5a360d", emissive: "#ff7a0a", emissiveIntensity: 0, roughness: 0.3 });   // off: a dark amber lens; on: it glows bright orange
+  const mats = { [-1]: mk(), [1]: mk() }, geo = IND_GEO();
+  for (const side of [-1, 1]) for (const [z, x, dz] of [[at.zf, at.xf, 1], [at.zr, at.xr, -1]]) {
+    const m = new THREE.Mesh(geo, mats[side]); m.scale.set(0.2, 0.09, 0.1); m.position.set(-side * (x - 0.08), at.y, z + dz * 0.02);   // a vehicle's own +x is its LEFT (lib3d/trafficsim.js toWorld), so the right-hand lamp sits at -x
+    m.name = "indicator"; m.userData.keepGeometry = true; m.userData.ownMaterial = true; root.add(m);
+  }
+  return {
+    setIndicator(side, on) { for (const sd of [-1, 1]) { const lit = side === sd && on; mats[sd].emissiveIntensity = lit ? 1.5 : 0; mats[sd].color.set(lit ? "#ff8a14" : "#5a360d"); } },
+    dispose() { mats[-1].dispose(); mats[1].dispose(); },
+  };
+}
 /** The one shared beam material (null with no canvas). Used by addHeadlightBeam and by the instanced NPC traffic (lib3d/traffic.js). */
 export function headBeamMaterial() {
   if (BEAM) return BEAM;

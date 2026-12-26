@@ -258,7 +258,7 @@ export function buildRoadGraph(raw, { sdf = null } = {}) {
         const d = Math.hypot(t.x - s.x, t.z - s.z), k = uturn ? Math.max(2.4, d * 0.9) : Math.max(1.2, d * 0.42, Math.abs(turn) > 2 ? 3 : 0), p1 = [s.x + s.hx * k, s.z + s.hz * k], p2 = [t.x - t.hx * k, t.z - t.hz * k];
         const pts = [], len0 = Math.max(2, d + Math.abs(turn) * 3), m = Math.max(4, Math.ceil(len0 / 0.8));
         for (let i = 0; i <= m; i++) pts.push(bez([s.x, s.z], p1, p2, [t.x, t.z], i / m));
-        const path = new Path(pts), kind = uturn ? "uturn" : Math.abs(turn) < 0.4 ? "straight" : (turn > 0 ? "right" : "left");
+        const path = new Path(pts), kind = uturn ? "uturn" : Math.abs(turn) < 0.4 ? "straight" : (turn > 0 ? "left" : "right");
         const c = { id: conns.length, node: n.id, from: li.id, to: lo.id, path, len: path.len, turn, kind, conflicts: [] };
         conns.push(c); li.out.push(c.id); lo.in.push(c.id);
       }
@@ -476,11 +476,11 @@ export function buildRoadGraph(raw, { sdf = null } = {}) {
     },
 
     /**
-     * Joins route segments ([{kind: "lane"|"conn", id, s0, s1}]) into one smooth Path, with the bookkeeping vehicles need:
+     * Joins route segments ([{kind: "lane"|"conn", id, s0, s1}]) into one smooth Path, with the bookkeeping vehicles need (`limits`: the speed limit of each road class, m/s; see lib/rideProfiles.js):
      * where each segment starts along it, and the speed each stretch allows (tight turns are slow, and a vehicle can always brake down to the next limit).
      * Returns { segs: [{kind, id, start, end, len, node?}], path, len, vAt(s) }.
      */
-    makeRoute(segs0, { cruise = 14, aLat = 2.6, brake = 3.0, junctionSpeed = 7.5 } = {}) {
+    makeRoute(segs0, { cruise = 14, aLat = 2.6, brake = 3.0, junctionSpeed = 7.5, limits = null } = {}) {
       const pts = [], segs3 = [], at = {};
       for (const sg of segs0) {
         const src = sg.kind === "lane" ? lanes[sg.id].path : conns[sg.id].path, a = sg.kind === "lane" ? sg.s0 : 0, b = sg.kind === "lane" ? sg.s1 : src.len;
@@ -494,6 +494,8 @@ export function buildRoadGraph(raw, { sdf = null } = {}) {
       const N = Math.max(2, Math.ceil(path.len)), v = new Float32Array(N + 1), p = {}, q = {}, ds = path.len / N;
       for (let i = 0; i <= N; i++) { const s = ds * i; path.at(Math.max(0, s - 3), p); const a0 = Math.atan2(p.hx, p.hz); path.at(Math.min(path.len - 1e-6, s + 3), q); const kappa = Math.abs(angDiff(a0, Math.atan2(q.hx, q.hz))) / 6; v[i] = Math.min(cruise, kappa > 1e-4 ? Math.sqrt(aLat / kappa) : cruise); }
       for (const s of segs3) if (s.kind === "conn") for (let i = Math.floor(s.start / ds); i <= Math.ceil(s.end / ds) && i <= N; i++) v[i] = Math.min(v[i], junctionSpeed);
+      // the speed limit of each kind of road (m/s, by class: local | collector | arterial | express): a driver holds it on that road, so the route slows for a side street ahead (the braking pass below)
+      if (limits) for (const s of segs3) if (s.kind === "lane") { const lim = limits[byId.get(lanes[s.id].edge)?.cls] ?? limits.local; if (lim != null) for (let i = Math.floor(s.start / ds); i <= Math.ceil(s.end / ds) && i <= N; i++) v[i] = Math.min(v[i], lim); }
       for (let i = N - 1; i >= 0; i--) v[i] = Math.min(v[i], Math.sqrt(v[i + 1] * v[i + 1] + 2 * brake * ds));
       return { segs: segs3, path, len: path.len, vlim: v, vAt(s) { const f = Math.max(0, Math.min(N, s / ds)), i = Math.floor(f), k = f - i; return v[i] * (1 - k) + v[Math.min(N, i + 1)] * k; } };
     },
@@ -504,7 +506,7 @@ export function buildRoadGraph(raw, { sdf = null } = {}) {
   const crossings = [];
   for (const e of edges) {
     if (e.sw <= 0) continue;
-    const add = (s) => { const p = e.path.at(s, {}); crossings.push({ x: p.x, z: p.z, hx: p.hx, hz: p.hz, half: e.half, sw: e.sw, edge: e.id, along: 1.7 }); };
+    const add = (s) => { const p = e.path.at(s, {}); crossings.push({ x: p.x, z: p.z, hx: p.hx, hz: p.hz, half: e.half, sw: e.sw, edge: e.id, s, along: 1.7 }); };
     for (const [node, sFromA] of [[nodes[e.a], true], [nodes[e.b], false]]) {
       if (node.deg < 3 || e.len < 38) continue; const c = Math.min(0.42 * e.len - 2, mouth(e, node) + XS.crossingGap + 1.7); add(sFromA ? c : e.len - c);
     }

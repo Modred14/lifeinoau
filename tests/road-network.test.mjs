@@ -145,6 +145,6 @@ const world = buildWorldCollision(svc.data), GS = buildRoadGraph(raw, { sdf: (x,
 // ---- 6. street furniture ----
 { const F = buildRoadFurniture(GS, 0.1), S = 0.1, out = {}; let n = 0, onRoad = 0, inWall = 0; F.traverse((o) => { if (!o.isInstancedMesh) return; const a = o.instanceMatrix.array; for (let i = 0; i < o.count; i++) { const x = a[i * 16 + 12] / S, z = a[i * 16 + 14] / S; n++; if (GS.surfaceAt(x, z, out).cls === 1) onRoad++; if (world.sdf(x, z, 4) < 0) inWall++; } });
   const c = F.userData.counts; chk("street lights, trees and stop signs stand on pavements or medians, never on a carriageway or in a building (" + c.lamps + " lights, " + c.trees + " trees, " + c.signs + " signs; " + onRoad + " on a road, " + inWall + " in a wall)", c.lamps > 100 && c.trees > 100 && c.signs > 5 && onRoad === 0 && inWall === 0);
-  chk("the furniture is instanced: a handful of draw calls however many there are", (() => { let m = 0; F.traverse((o) => { if (o.isMesh) m++; }); return m <= 8; })()); F.userData.dispose(); }
+  chk("the furniture is instanced: a handful of draw calls however many there are", (() => { let m = 0; F.traverse((o) => { if (o.isMesh) m++; }); return m <= 12; })()); F.userData.dispose(); }
 
 console.log(bad ? "\n" + bad + " of " + n + " checks failed" : "\nroad network: all " + n + " checks passed"); if (bad) process.exit(1);

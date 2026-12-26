@@ -4,6 +4,7 @@
 // graph, give way at junctions and keep their distance); this file only draws it. Metres, x east, z south, y up; nose towards +z like vehicles.js.
 import * as THREE from "three";
 import { createTrafficSim, HOT_KINDS, PED_FADE } from "./trafficsim.js";
+import { signalClockNow } from "./furnitureplan.js";
 import { createNpc, npcSpec } from "./avatar/npc.js";
 import { createAvatar } from "./avatar/loadAvatar.js";
 import { lookKey } from "../lib/look.js";
@@ -50,7 +51,7 @@ export function createTraffic({ parent, svc, focus, density = densityFor(), seed
   const rnd = R(seed), group = new THREE.Group(); parent.add(group);
   const disposables = [];
   const hotspots = (svc.data?.places ?? []).filter((p) => p.x != null && HOT_KINDS[p.kind] && !p.offmap).map((p) => ({ x: p.x, z: p.z, w: HOT_KINDS[p.kind] }));   // where people gather: hostels, shops, the library...
-  const sim = createTrafficSim({ graph: svc.graph, world: svc.world, focus, rnd, density: { vehicles: density.ground, hwVehicles: density.hw, peds: density.peds, hotspots, limits: { car: density.cars, keke: density.kekes, bus: density.buses, minibus: density.minibuses } } });
+  const sim = createTrafficSim({ graph: svc.graph, world: svc.world, focus, rnd, signalClock: signalClockNow, density: { vehicles: density.ground, hwVehicles: density.hw, peds: density.peds, hotspots, limits: { car: density.cars, keke: density.kekes, bus: density.buses, minibus: density.minibuses } } });
   // ---- cars: one instanced mesh for the paint, glass and lights, one for the wheels ----
   const nCars = density.cars, bodyGeo = carBodyGeometry("#ffffff", false), suvGeo = carBodyGeometry("#ffffff", true);
   const bodies = new THREE.InstancedMesh(bodyGeo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.2 }), Math.max(1, nCars));

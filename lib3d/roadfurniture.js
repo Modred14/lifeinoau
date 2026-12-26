@@ -3,12 +3,13 @@
 //   street lights   on every road: the median of each divided road (a double arm), otherwise alternating sides, every ~22 m (a short road gets one); they glow at night
 //   trees           along the outer edge of a pavement that is wide enough, every ~17 m, never near a junction, a crossing, a lamp or a wall
 //   stop signs      on the right-hand verge of every side road where it meets a bigger road
+//   traffic lights  a head on the right-hand verge at the stop line of every approach to the busiest junctions; the lens it shows follows the wall clock the traffic obeys (lib3d/furnitureplan.js)
 // Everything is instanced (3 draw calls for lights, 2 for trees, 1 for signs, however many there are), so it costs a phone nothing.
 // A candidate spot is rejected unless it is pavement (or median, for the lights on it), at least `clear` metres from a building or water, and outside the expressway's corridor.
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { XS } from "./roadgraph.js";
-import { planFurniture } from "./furnitureplan.js";
+import { planFurniture, signalState, signalClockNow } from "./furnitureplan.js";
 import { glowMaterial } from "./glow.js";
 import { ROAD_LAYER_Y } from "./roadsurface.js";
 import { isPhone } from "./campuslife/device.js";
@@ -40,7 +41,7 @@ function poolGeometry() { const g = new THREE.PlaneGeometry(POOL, POOL); g.rotat
 
 /** graph: from buildRoadGraph. S: scene units per metre. Returns a Group with dispose(), plus `counts`. */
 export function buildRoadFurniture(graph, S, { seed = 11 } = {}) {
-  const { lamps, trees, signs, taken, posts } = graph.furniturePlan?.seed === seed ? graph.furniturePlan : planFurniture(graph, { seed });   // (the plan the collision world was built from, when it has been)
+  const { lamps, trees, signs, signals = [], taken, posts } = graph.furniturePlan?.seed === seed ? graph.furniturePlan : planFurniture(graph, { seed });   // (the plan the collision world was built from, when it has been)
 
   const group = new THREE.Group(); group.name = "road-furniture"; const dummy = new THREE.Object3D(), disposables = [];
   const instanced = (geom, mat, list, place, cast = true) => { if (!list.length) return null; const m = new THREE.InstancedMesh(geom, mat, list.length); list.forEach((it, i) => { place(dummy, it); dummy.updateMatrix(); m.setMatrixAt(i, dummy.matrix); }); m.instanceMatrix.needsUpdate = true; m.castShadow = cast; m.frustumCulled = false; group.add(m); disposables.push(geom, mat); return m; };
@@ -64,7 +65,19 @@ export function buildRoadFurniture(graph, S, { seed = 11 } = {}) {
   // stop signs: a pole with a red octagon, facing the traffic that comes up to it
   const signG = merged([paint(cyl(0.04, 0.04, 2.4, 0, 5), "#8a8f96"), (() => { const g = new THREE.CylinderGeometry(0.42, 0.42, 0.05, 8); g.rotateX(Math.PI / 2); g.rotateY(Math.PI / 8); g.translate(0, 2.2, 0.05); return paint(g, "#c7312b"); })()]);
   instanced(signG, matV(), signs, (o, it) => yawPlace(o, it));
-  group.userData.counts = { lamps: posts, trees: trees.length, signs: signs.length };
+  // traffic lights: a grey pole with a dark head facing the traffic, and a red, a yellow and a green lens of which only the one the junction shows now is drawn (the lights run on the wall clock,
+  // the same one the traffic obeys: lib3d/furnitureplan.js signalClockNow)
+  if (signals.length) {
+    const sigG = merged([paint(cyl(0.05, 0.06, 3.5, 0, 6), "#6b7078"), paint(box(0.36, 1.0, 0.26, 0, 2.8, 0), "#23262b"), paint(box(0.5, 0.06, 0.34, 0, 3.8, 0), "#23262b")]);
+    instanced(sigG, matV(), signals, (o, it) => yawPlace(o, it));
+    const lensAt = (y) => { const g = new THREE.CircleGeometry(0.11, 12); g.translate(0, y, 0.135); return g; }, COL = ["#ff2a1a", "#ffb020", "#22e06a"], NAMES = ["red", "yellow", "green"], Y = [3.58, 3.3, 3.02];
+    const lenses = NAMES.map((name, k) => { const g = lensAt(Y[k]), mat = new THREE.MeshBasicMaterial({ color: COL[k], fog: false }); disposables.push(g, mat); const m = instanced(g, mat, signals, (o, it) => yawPlace(o, it), false); return { name, m, base: Float32Array.from(m.instanceMatrix.array) }; });
+    const zero = new Float32Array(16), cur = new Array(signals.length).fill(null);
+    const tick = (t) => { let any = false; signals.forEach((sg, i) => { const st = signalState(sg[3], t, sg[4]); if (st === cur[i]) return; cur[i] = st; any = true; for (const L of lenses) L.m.instanceMatrix.array.set(L.name === st ? L.base.subarray(i * 16, i * 16 + 16) : zero, i * 16); }); if (any) for (const L of lenses) L.m.instanceMatrix.needsUpdate = true; };
+    tick(signalClockNow()); lenses[0].m.onBeforeRender = () => tick(signalClockNow());
+    group.userData.signalTick = tick;
+  }
+  group.userData.counts = { lamps: posts, trees: trees.length, signs: signs.length, signals: signals.length };
   group.userData.spots = [...taken];   // where every light pole, tree and sign stands, [x, z] in metres: lib3d/billboardSite.js keeps billboards clear of them
   group.userData.dispose = () => { for (const d of disposables) d.dispose?.(); };
   return group;

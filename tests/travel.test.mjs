@@ -1,7 +1,7 @@
 // tests/travel.test.mjs
 // Travel rules (fares, ride times, car ownership, driver plans, place ids) and the road network over the real campus map. Pure Node.
 import fs from "node:fs";
-import { MODES, FARE_NAIRA, fareKobo, rideKind, rideSecondsFor, RIDE_SECONDS, ownsCar, driverPlan, DRIVER_PLANS, driverActive, homePlace, placeOf, isPlaceId } from "../lib/travel.js";
+import { MODES, FARE_NAIRA, fareKobo, rideKind, VEHICLE, vehicleProfileFor, ownsCar, driverPlan, DRIVER_PLANS, driverActive, homePlace, placeOf, isPlaceId } from "../lib/travel.js";
 import { placeExists } from "../lib/travelService.js";
 import { buildRoadNet, findPath, drivePlan, destinationOf, isRoad, nearestWalkable } from "../lib3d/roadnet.js";
 import { withExtras } from "../lib3d/mapExtras.js";
@@ -10,7 +10,7 @@ let bad = 0; const chk = (l, c) => { if (!c) bad++; console.log((c ? "OK  " : "F
 chk("fares: trek free, keke 300, bus 200, car 500", FARE_NAIRA.trek === 0 && FARE_NAIRA.keke === 300 && FARE_NAIRA.bus === 200 && FARE_NAIRA.car === 500);
 chk("fares are charged in kobo", fareKobo("keke") === 30000n && fareKobo("car") === 50000n && fareKobo("trek") === 0n && fareKobo("nope") === 0n);
 chk("four modes", MODES.join() === "trek,keke,bus,car");
-chk("a ride's length comes from the road distance, inside each vehicle's window: keke 10-15 s, bus 8-10 s, car with a driver 6-9 s", [["keke", rideKind("keke", false)], ["bus", rideKind("bus", false)], ["driver", rideKind("car", true)]].every(([k, kind]) => kind === k && [0, 150, 900, 2400, 6000].every((m) => { const t = rideSecondsFor(kind, m); return t >= RIDE_SECONDS[kind][0] && t <= RIDE_SECONDS[kind][1]; }) && rideSecondsFor(kind, 6000) > rideSecondsFor(kind, 100)));
+chk("a driven ride is driven at the speed of its road, from the vehicle's real performance, not in a fixed window: every kind has limits that rise with the road class, a keke is the slowest and a sports car the quickest", [["keke", rideKind("keke", false)], ["bus", rideKind("bus", false)], ["driver", rideKind("car", true)]].every(([k, kind]) => kind === k && VEHICLE[kind].limits.local < VEHICLE[kind].limits.collector && VEHICLE[kind].limits.collector < VEHICLE[kind].limits.arterial && VEHICLE[kind].cruise > 0) && VEHICLE.keke.cruise < VEHICLE.bus.cruise && vehicleProfileFor("driver", "huracan-2025").accel > vehicleProfileFor("driver", "corolla-2011").accel && VEHICLE.keke.cruise * 3.6 <= 50 + 1e-9);
 chk("you steer trek and your own car (no vehicle ride)", rideKind("trek", false) === null && rideKind("car", false) === null);
 chk("only Nepos own a car", ownsCar({ transport: "Daddy Benz" }) && !ownsCar({ transport: "Keke" }) && !ownsCar(null));
 chk("driver plans", driverPlan(1)?.naira === 10000 && driverPlan(3) === null && DRIVER_PLANS.length === 3);

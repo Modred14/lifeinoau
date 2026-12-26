@@ -6,6 +6,7 @@
 //     the end of its route) and brakes smoothly for it, so nothing overlaps and nothing stops dead,
 //   - junctions: before a vehicle enters a junction it asks for the connector it needs; it is only given it if no crossing connector is reserved and
 //     there is room to leave on the other side, otherwise it waits at the stop line (first come, first served),
+//     a lane that ends at a STOP sign (lib3d/furnitureplan.js stopControlled: the same rule that draws the signs) must first come to a halt at the line for STOP_WAIT seconds,
 //   - spawning around a focus point (the camera): at a clear spot on a lane, away from the player, and despawning far away or when stuck for long,
 //   - pedestrians who walk the pavements,
 //   - "hero" vehicles for the player's journey: the same vehicles, with a route, a stopping point and a hold.
@@ -13,6 +14,7 @@
 import { boxesOverlap } from "./collide.js";
 import { sweepHit, vehicleStrike, createTumble, stepTumble, canBeStruck, massOf, liftOf, PERSON_R } from "./impact.js";
 import { heightOnLane } from "./roadgraph.js";
+import { stopControlled, signalLanes, signalState, STOP_WAIT } from "./furnitureplan.js";
 import { AXLES } from "./vehicleDims.js";
 
 export const KINDS = {
@@ -76,12 +78,12 @@ export function rideTime(route, { cruise, aMax, brake }, s0 = 0, v0 = 0) {
 }
 
 /**
- * The same motion as rideTime(), recorded, then played back over exactly `duration` seconds (or at its natural pace when `duration` is omitted).
+ * The same motion as rideTime(), recorded, then played back over exactly `duration` seconds (or at its natural pace, which is how every ride and approach now runs, when `duration` is omitted).
  * The shape of the ride is kept (it pulls away, slows for bends and junctions, brakes to a stop at the end); only its pace changes. at(t) -> { s, v }:
  * how far along the route the vehicle is after t seconds of the ride, and how fast it is going. Returns null when the vehicle can never finish the route.
  */
-export function rideProfile(route, { cruise, aMax, brake }, duration = null) {
-  let s = 0, v = 0, t = 0; const dt = 0.1, S = [0], V = [0];
+export function rideProfile(route, { cruise, aMax, brake }, duration = null, v0 = 0) {
+  let s = 0, v = v0, t = 0; const dt = 0.1, S = [0], V = [v0];   // v0: a vehicle that comes up the road is already rolling, it does not start from a standstill
   while (t < 3600) {
     const lim = Math.min(cruise, route.vAt(Math.min(route.len, s + 3 + v * 0.8))), acc = idmAccel(v, lim, aMax, brake, route.len - s, 0, 0.25);
     v = Math.max(0, v + acc * dt); s = Math.min(route.len, s + v * dt); t += dt; S.push(s); V.push(v);
@@ -118,8 +120,17 @@ function nearestOnPath(path, x, z, s0, s1) {
  * graph: from buildRoadGraph. world: a CollisionWorld (vehicles are registered in it as boxes so walkers cannot pass through them), or null.
  * focus(): { x, z } where the action is (the camera). rnd(): 0..1. density: see DENSITY.
  */
-export function createTrafficSim({ graph, world = null, focus = () => ({ x: 0, z: 0 }), rnd = Math.random, density = {} }) {
-  const D = { ...DENSITY, ...density }, vehicles = [], peds = [], external = new Map(), reserved = new Map(); let nextId = 1, time = 0, spawnCool = 0, pedCool = 0;
+export function createTrafficSim({ graph, world = null, focus = () => ({ x: 0, z: 0 }), rnd = Math.random, density = {}, stopSigns = true, signals = true, signalClock = null, yieldToPeople = true }) {
+  const sigLanes = signals ? signalLanes(graph) : new Map();   // lanes that end at traffic lights
+  const sigNow = () => (signalClock ? signalClock() : time);
+  // zebra crossings per lane: where along each lane (metres from its start) a marked crossing lies, so a driver can give way to a person on it (see givesWayTo below)
+  const crossLanes = new Map();
+  if (yieldToPeople) for (const c of graph.crossings ?? []) for (const l of graph.lanes) {
+    if (l.edge !== c.edge) continue; let best = Infinity, bs = 0; for (let q = 0; q <= l.len; q += 0.5) { const p = l.path.at(q, {}), d = Math.hypot(p.x - c.x, p.z - c.z); if (d < best) { best = d; bs = q; } }
+    if (best < 4.5 && bs > 1 && bs < l.len - 1) { if (!crossLanes.has(l.id)) crossLanes.set(l.id, []); crossLanes.get(l.id).push({ s: bs, c }); }
+  }
+  const stopLanes = new Set(stopSigns ? graph.lanes.filter((l) => stopControlled(graph, l)).map((l) => l.id) : []);   // lanes that end at a stop sign
+  const D = { ...DENSITY, ...density }, vehicles = [], peds = [], external = new Map(), reserved = new Map(); let nextId = 1, crossingPeds = 0, time = 0, spawnCool = 0, pedCool = 0;
   // ---------- being hit (lib3d/impact.js) ----------
   // A moving vehicle that touches a person throws them by its own speed and weight. The people who can be hit are the simulation's pedestrians, the player on foot (`persons`: the trip
   // registers them each frame and is told when they are struck) and anyone else a caller adds (`victims`: the real players drawn by lib3d/traffic.js). One function, strike(), does it for
@@ -273,7 +284,29 @@ export function createTrafficSim({ graph, world = null, focus = () => ({ x: 0, z
   // Nobody takes a turn ahead of the vehicle in front of them in the same lane: a car stuck in the queue must not hold the junction's reservation while the one at the head of the queue, which is the one that
   // has to go first, waits for it (it would wait for a car that is behind it).
   const queuedBehind = (a) => { const l = a.lead?.who; return !!l && l.laneId === a.laneId && l.res == null && !l.done && l.s > a.s && vehicles.includes(l) && a.lead.gap < 14; };
-  const HOLD_BACK = 7.5;
+  const HOLD_BACK = 7.5, SIG_BRAKE = 4.5;   // a driver stops for a yellow light if they can do it at no more than 4.5 m/s²
+  const YIELD_BACK = 3.6, YIELD_BRAKE = 5;   // a driver stops this far short of a crossing's middle (its stripes are 2 m either side), if they can do it at no more than 5 m/s²
+  /** Is somebody on this crossing, or at its edge walking onto it? (A person walking past along the pavement, or standing there, is not asking for the road.) */
+  function personOnCrossing(c) {
+    const check = (q) => {
+      if (q.tumble || q.ok === false) return false; const dx = q.x - c.x, dz = q.z - c.z, al = dx * c.hx + dz * c.hz, ac = dx * -c.hz + dz * c.hx; if (Math.abs(al) > c.along + 1.2) return false;
+      const out = Math.abs(ac) - c.half; if (out > 1.6) return false;                  // beyond the kerb and a step more: not at the crossing
+      if (out <= 0) return true;                                                  // on the carriageway: cross, they are in the road
+      const toward = -(((q.vx ?? 0) * -c.hz + (q.vz ?? 0) * c.hx) * Math.sign(ac)); if (toward > 0.4) return true;   // at the kerb, and walking onto the road
+      return false;
+    };
+    for (const q of persons.values()) if (check(q)) return true;
+    for (const q of peds) if (q.cross && check(q)) return true;   // an ambient pedestrian who is crossing (or waiting at the kerb to) asks for the road just like a player
+    return false;
+  }
+     /** A driver about to turn in or out of a junction gives way to somebody on (or stepping onto) a crossing on either arm they use. */
+  function crossingBusy(conn) {
+    if (!yieldToPeople || (!persons.size && crossingPeds === 0)) return false; const nd = graph.nodes[conn.node];
+    for (const id of [graph.lanes[conn.from].edge, graph.lanes[conn.to].edge]) for (const c of crossByEdge.get(id) ?? []) if (Math.hypot(c.x - nd.x, c.z - nd.z) < 30 && personOnCrossing(c)) return true;
+    return false;
+  }
+  // a driver stops at a stop sign for over a second
+  const stopSigned = (a) => a.route.segs[a.si].kind === "lane" && stopLanes.has(a.route.segs[a.si].id);
   const heldBack = (a) => { for (const b of vehicles) { if (b === a || b.res == null || b.done) continue; if (graph.conns[b.res].lanesNear.includes(a.laneId)) return true; } return false; };
   // a vehicle still waiting at the end of a neighbouring lane that this connector sweeps past: let whoever has waited longer go first (a strict order, so nobody waits in a circle)
   const blockedByWaiting = (conn, a) => { const mine = a.waitSince ?? Infinity; for (const b of vehicles) { if (b === a || b.done || b.res != null) continue; const sg = b.route.segs[b.si]; if (sg.kind !== "lane" || !conn.lanesNear.includes(sg.id)) continue; if (b.laneS < graph.lanes[sg.id].len - 7) continue; const theirs = b.waitSince ?? Infinity; if (theirs < mine || (theirs === mine && b.id < a.id)) return true; } return false; };
@@ -309,13 +342,26 @@ export function createTrafficSim({ graph, world = null, focus = () => ({ x: 0, z
       // a car that took the turn's reservation but is still in its lane, stopped behind a vehicle that has not (the one at the head of the queue must go first): give it back
       if (a.res != null && sg.kind === "lane" && a.stillFor > 2 && a.lead?.who && a.lead.who.laneId === a.laneId && a.lead.who.res == null && vehicles.includes(a.lead.who)) a.res = null;
       const nxt = a.route.segs[a.si + 1]; a.nextConn = null; a.stopLine = null;
+      // a zebra crossing ahead with a person on it, or stepping onto it: stop short of it (not if it is too late to stop gently)
+      a.yieldLine = null;
+      if ((persons.size || crossingPeds > 0) && sg.kind === "lane" && crossLanes.has(sg.id)) for (const cr of crossLanes.get(sg.id)) {
+        if (cr.s < sg.s0 - 1 || cr.s > sg.s1) continue; const pos = sg.start + (cr.s - sg.s0), line = pos - YIELD_BACK, front = a.s + a.len / 2;
+        if (front > line + 0.6 || line - front > 38 || line - front < (a.v * a.v) / (2 * YIELD_BRAKE)) continue;
+        if (personOnCrossing(cr.c)) { a.yieldLine = line; break; }
+      }
       if (sg.kind === "lane" && nxt?.kind === "conn" && a.res == null) { const dist = nxt.start - (a.s + a.len / 2); if (dist < 36) { a.nextConn = nxt; a.stopLine = nxt.start; asking.push(a); } }
     }
     asking.sort((p, q) => (p.waitSince ?? 1e9) - (q.waitSince ?? 1e9) || p.id - q.id);
     for (const a of asking) {
       const conn = graph.conns[a.nextConn.id], dist = a.nextConn.start - (a.s + a.len / 2), waited = a.waitSince == null ? 0 : time - a.waitSince;
-      const ok = !conflictsWithReserved(conn, a) && !blockedByWaiting(conn, a) && !queuedBehind(a) && (waited > 30 || (!exitBlocked(a, a.nextConn) && !sweepBlocked(a, a.nextConn)));
-      if (ok) { a.res = conn.id; a.waitSince = null; a.stopLine = null; }
+      const ok = !crossingBusy(conn) && !conflictsWithReserved(conn, a) && !blockedByWaiting(conn, a) && !queuedBehind(a) && (waited > 30 || (!exitBlocked(a, a.nextConn) && !sweepBlocked(a, a.nextConn)));
+      // a STOP sign: come to a full stop at the line, wait a moment, and only then ask for the junction (first come, first served as for any other turn)
+      // traffic lights: stop at the line on red, and on yellow unless it is too late to stop comfortably; green goes on to the usual first come, first served
+      { const seg = a.route.segs[a.si], sl = sigLanes.get(seg.id); if (sl && seg.kind === "lane" && a.sigGo !== seg.id) {
+        const st = signalState(sl.phase, sigNow(), sl.offset); if (st !== "green") { if (st === "red" || dist > (a.v * a.v) / (2 * SIG_BRAKE) + 0.5) { a.stopLine = a.nextConn.start - 0.3; continue; } a.sigGo = seg.id; }
+      } }
+      if (stopSigned(a)) { const seg = a.route.segs[a.si]; if (a.signLane !== seg.id) { a.signLane = seg.id; a.signAt = null; } if (a.signAt == null) { if (dist < 3.5 && a.v < 0.3) a.signAt = time; } if (a.signAt == null || time - a.signAt < STOP_WAIT) { a.stopLine = a.nextConn.start - 0.3; continue; } }
+      if (ok) { a.res = conn.id; a.waitSince = null; a.stopLine = null; a.signAt = null; a.signLane = null; a.sigGo = null; }
       else { if (a.waitSince == null && dist < 14) a.waitSince = time; if (heldBack(a)) a.stopLine = a.nextConn.start - HOLD_BACK; if (dist < (a.v * a.v) / (2 * 7) + 0.4 && a.v > 2) { a.res = conn.id; a.waitSince = null; a.stopLine = null; /* it could not stop even braking as hard as it can: it is committed, so carry on through */ } }
     }
   }
@@ -364,6 +410,7 @@ export function createTrafficSim({ graph, world = null, focus = () => ({ x: 0, z
     // slide across to the lane it has chosen (only on the open stretch of a lane; see latAt), and think about overtaking a few times a second
     { const sg = route.segs[a.si]; if (sg.kind === "lane") { const tgt = Math.min(a.sub, nLanesOf(sg.id) - 1) * laneWOf(sg.id), d = tgt - a.lat, st = 1.4 * dt; a.lat += Math.max(-st, Math.min(st, d)); } if ((tick + a.id) % 12 === 0) considerLaneChange(a); }
     if (a.stopLine != null) { const g = a.stopLine - front - 0.4; if (g < gap) { gap = g; vl = 0; s0 = 0.6; } }
+    if (a.yieldLine != null) { const g = a.yieldLine - front - 0.4; if (g < gap) { gap = g; vl = 0; s0 = 0.6; } }
     const endFront = (a.stopAt ?? (a.role === "hero" ? route.len : null)); if (endFront != null) { const g = endFront + a.len / 2 - front; if (g < gap) { gap = g; vl = 0; s0 = 0.25; } }
     let acc = idmAccel(a.v, v0, a.aMax, a.brake, gap, vl, s0);
     if (a.hold && a.v >= 0.05) acc = Math.min(acc, -a.brake);   // a held car that is still rolling (the player has asked to take it) brakes to a stop at its own deceleration: the free-road term clamps the target speed at 0.5 m/s, so left to it the car would crawl on for ever
@@ -441,12 +488,27 @@ export function createTrafficSim({ graph, world = null, focus = () => ({ x: 0, z
     const st = Math.min(d, p.speed * dt), r = world ? world.moveCircle(p.x, p.z, (dx / d) * st, (dz / d) * st, PERSON_R, {}) : { x: p.x + (dx / d) * st, z: p.z + (dz / d) * st };
     p.x = r.x; p.z = r.z; p.hx = dx / d; p.hz = dz / d; p.v = p.speed; p.phase += p.speed * dt * 2.4;
   }
+  // Ambient pedestrians use the zebra crossings: one walking past a crossing sometimes crosses there. They wait at the kerb until the traffic near it has slowed or stopped (a driver sees someone at the kerb and gives way, see personOnCrossing), then walk straight across.
+  const CROSS_CHANCE = 0.35, CROSS_WAIT_MAX = 20, crossByEdge = new Map(); for (const c of graph.crossings ?? []) { if (!crossByEdge.has(c.edge)) crossByEdge.set(c.edge, []); crossByEdge.get(c.edge).push(c); }
+  function crossStep(p, dt) {
+    const k = p.cross, c = k.c, e = graph.byEdge.get(p.edge), q = e.path.at(c.s, {}), o1 = p.side * (e.half + e.sw * (p.lane ?? 0.5)), o2 = -p.side * (e.half + e.sw * k.lane2), D = Math.abs(o2 - o1), sg = Math.sign(o2 - o1);
+    p.hx = -q.hz * sg; p.hz = q.hx * sg;
+    if (k.t === 0) {   // at the kerb: go when nothing quick is coming (a vehicle that has stopped for us, or is crawling in a queue, does not count; one that holds a junction or is turning through it is about to go, so it does)
+      let busy = false; for (const a of vehicles) if (!a.done && (a.v > 1.2 || a.res != null || a.route.segs[a.si].kind === "conn") && Math.hypot(a.x - c.x, a.z - c.z) < 26) { busy = true; break; }
+      k.wait += dt; p.v = 0; p.vx = -q.hz * sg * 0.8; p.vz = q.hx * sg * 0.8;   // (their lean toward the road is what a driver reads as 'about to cross')
+      if (busy && k.wait < CROSS_WAIT_MAX) { p.x = q.x - q.hz * o1; p.z = q.z + q.hx * o1; return; }
+      if (busy) { p.cross = null; return; }   // gave up waiting: carry on along the pavement
+    }
+    k.t = Math.min(1, k.t + (p.speed * dt) / D); const off = o1 + (o2 - o1) * k.t; p.x = q.x - q.hz * off; p.z = q.z + q.hx * off; p.v = p.speed; p.vx = p.hx * p.speed; p.vz = p.hz * p.speed; p.phase += p.speed * dt * 2.4;
+    if (k.t >= 1) { p.side = -p.side; p.lane = k.lane2; p.cross = null; p.vx = p.vz = 0; }
+  }
   function stepPed(p, dt) {
     if (p.tumble) { fallPed(p, dt); return; }
     if (p.rejoin) { rejoinPed(p, dt); return; }
     if (p.pause > 0) { p.pause -= dt; p.v = 0; if (p.pause <= 0) { p.nextPause = 15 + rnd() * 30; if (p.arrived) { p.arrived = false; const f = focus(), near = hot.filter((h) => Math.hypot(h.x - f.x, h.z - f.z) < D.spawnMax + 60); p.goal = near.length ? pickHot(near) : null; } } return; }
     p.nextPause -= dt; if (p.nextPause <= 0) { p.pause = 4 + rnd() * 9; p.act = PED_ACTS[Math.floor(rnd() * PED_ACTS.length)]; p.v = 0; return; }
     if (p.goal && Math.hypot(p.x - p.goal.x, p.z - p.goal.z) < 22) { p.pause = 6 + rnd() * 12; p.act = PED_ACTS[Math.floor(rnd() * PED_ACTS.length)]; p.v = 0; p.arrived = true; return; }   // got where they were going: stop and chat, then choose somewhere else
+    if (p.cross) { crossStep(p, dt); return; }
     const e = graph.byEdge.get(p.edge); p.s += p.dir * p.speed * dt;
     if (p.s < 0 || p.s > e.len) { // reached a junction: carry on along one of the other roads there, mostly towards where they are headed
       const nodeId = p.s < 0 ? e.a : e.b, node = graph.nodes[nodeId], opts = node.edges.filter((id) => id !== e.id && graph.byEdge.get(id).sw > 0 && !graph.byEdge.get(id).hw);
@@ -457,6 +519,7 @@ export function createTrafficSim({ graph, world = null, focus = () => ({ x: 0, z
         const n = graph.byEdge.get(pickId); p.edge = n.id; p.dir = n.a === nodeId ? 1 : -1; p.s = p.dir === 1 ? 0.01 : n.len - 0.01; p.side = rnd() < 0.5 ? 1 : -1; p.lane = 0.2 + rnd() * 0.6;
       }
     }
+    if (p.s >= 0 && p.s <= e.len) for (const c of crossByEdge.get(p.edge) ?? []) if (p.lastCross !== c && Math.abs(c.s - p.s) < 0.8) { p.lastCross = c; if (rnd() < CROSS_CHANCE) { p.cross = { c, t: 0, wait: 0, lane2: 0.2 + rnd() * 0.6 }; p.s = c.s; p.v = 0; p.vx = p.vz = 0; return; } }
     const ee = graph.byEdge.get(p.edge), q = ee.path.at(p.s, {}), off = p.side * (ee.half + ee.sw * (p.lane ?? 0.5)); p.x = q.x - q.hz * off; p.z = q.z + q.hx * off; p.hx = q.hx * p.dir; p.hz = q.hz * p.dir; p.phase += p.speed * dt * 2.4; p.v = p.speed;
   }
 
@@ -512,6 +575,7 @@ export function createTrafficSim({ graph, world = null, focus = () => ({ x: 0, z
       for (const a of vehicles) if (a.sw && !a.done) { const r = strike(a.pv, (a.cv ??= { x: 0, z: 0, hx: 0, hz: 1, v: 0 }, a.cv.x = a.x, a.cv.z = a.z, a.cv.hx = a.hx, a.cv.hz = a.hz, a.cv.v = a.v, a.cv), specOf(a), "veh" + a.id); if (r.dv) a.v = Math.max(0, a.v + r.dv); }
       if ((tick & 15) === 0) for (const a of vehicles) if (!a.done && a.role === "npc" && !a.custom && !a.kinematic && a.route.len - a.s < 600) extendRoute(a);
       for (const p of peds) { if ((p.x - f0.x) ** 2 + (p.z - f0.z) ** 2 > farP) { if ((tick + p.id) % 4 === 0) stepPed(p, 4 * h); } else stepPed(p, h); }
+      crossingPeds = 0; for (const p of peds) if (p.cross) crossingPeds++;
     }
     const f = focus();
     for (const a of vehicles) {

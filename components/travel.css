@@ -399,3 +399,10 @@ body[data-nav="on"] .ts-scroll { padding-bottom: 14px; }
   .th-flight { bottom: calc(var(--th-bottom) + var(--th-sb) + 6px); gap: 4px 6px; }
   .th .th-flight .th-fly { padding: 0 12px; } .th .th-flight .th-alt { padding: 2px 8px; font-size: 0.8rem; }
 }
+
+/* Skip Ride: the button offered five seconds after the vehicle starts moving, and the black the screen fades through while the vehicle is moved to its approach (lib3d/tripflow.js). */
+.th .th-skip { /* bottom centre, clear of the road ahead (a ride has no steering controls); 44 px is the touch target */ position: absolute; left: 50%; translate: -50% 0; transform: none; bottom: calc(var(--safe-b) + 28px); display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 20px; border-radius: 999px; background: rgba(13, 19, 33, 0.94); color: #fff; border: 1px solid rgba(255, 255, 255, 0.35); font-weight: 700; animation: th-skip-in 0.35s ease-out both; }
+.th .th-skip:where(:hover:not(:disabled)) { background: #1b2540; border-color: rgba(255, 255, 255, 0.6); }
+.th .th-skipfade { position: absolute; inset: 0; background: #000; opacity: 0; pointer-events: none; transition: opacity 0.14s linear; z-index: 5; }
+@keyframes th-skip-in { from { opacity: 0; translate: -50% 8px; } to { opacity: 1; translate: -50% 0; } }
+@media (prefers-reduced-motion: reduce) { .th .th-skip { animation: none; } }
