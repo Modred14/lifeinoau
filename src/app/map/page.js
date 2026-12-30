@@ -34,6 +34,9 @@ const CampusMap = dynamic(() => import("@/components/CampusMap"), {
   ssr: false,
 });
 
+// the overview opens close over the campus core, looking straight north, like a board
+const BOARD_VIEW = { x: 167, z: 68, dist: 85, az: 0, pol: 0.82 };
+
 export default function MapPage() {
   const [sel, setSel] = useState(null),
     [list, setList] = useState(false),
@@ -233,6 +236,8 @@ export default function MapPage() {
     <>
       <div className="mapwrap">
         <CampusMap
+          board
+          view={BOARD_VIEW}
           selectedId={sel}
           onSelect={(id) => { if (!trip) setSel(id); }}
           billboards={bb?.boards ?? null}

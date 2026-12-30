@@ -28,7 +28,7 @@ const labelWidth = (name, tier) => Math.min(190, name.length * (tier === 1 ? 7.4
  * panning. autoRotate is off unless asked for. Every named building carries a label above its roof;
  * labels are real buttons. They thin out with distance and never overlap, and the "Labels" button hides them all.
  */
-export default function CampusMap({ youId = null, trip = null, tripInput = null, getMini = null, getPreview = null, onTripState, onTripArrive, onTripEnter, onTripEnd, onTripNotice, onTripRetarget, tripGuard, tripHoldEnter, tripExit, tripApi, onTripReady, onReady, interactive = true, zoomOnly = false, pins = true, autoRotate = false, selectedId = null, onSelect, billboards = null, className = "", style, view = HOME_VIEW }) {
+export default function CampusMap({ youId = null, trip = null, tripInput = null, getMini = null, getPreview = null, onTripState, onTripArrive, onTripEnter, onTripEnd, onTripNotice, onTripRetarget, tripGuard, tripHoldEnter, tripExit, tripApi, onTripReady, onReady, interactive = true, zoomOnly = false, pins = true, autoRotate = false, selectedId = null, onSelect, billboards = null, className = "", style, view = HOME_VIEW, board = false }) {
   const box = useRef(null), api = useRef(null), noFly = useRef(false), sel = useRef(selectedId), cb = useRef(onSelect), [mounts, setMounts] = useState([]), [failed, setFailed] = useState(false), [labels, setLabels] = useState(true), [look, setLook] = useState(false), [hint, setHint] = useState(interactive);
   sel.current = selectedId; cb.current = onSelect;
   const readyCb = useRef(onReady); readyCb.current = onReady;   // told once the map is drawn and can take a trip
@@ -45,6 +45,7 @@ export default function CampusMap({ youId = null, trip = null, tripInput = null,
         const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches, host = box.current.querySelector("[data-canvas]");
         stage = createStage(host, { fov: 42, far: 1800, controls: { maxPolarAngle: 1.38, minPolarAngle: interactive ? 0.08 : 0.35, minDistance: interactive ? 6 : 50, maxDistance: interactive ? 520 : 360, enablePan: interactive, enableRotate: interactive, enableZoom: canZoom, autoRotate: autoRotate && !reduce, autoRotateSpeed: 0.45, screenSpacePanning: false, zoomToCursor: interactive } });
         const light = addRealLighting(stage.scene, { renderer: stage.renderer }); campus = buildRealCampus(data, placeMeta(data), look); stage.scene.add(campus.root);
+        if (board) campus.setBoard(true);
         off.push(light.rig.onNight((n) => campus.setNight(n))); // lit windows and street lights follow the sky
         // the roads get their proper shape (lanes, pavements, markings) as soon as the road graph has loaded; the map is usable before then
         import("../lib3d/worldsvc.js").then((m) => m.peekServices(data) ?? m.loadServices(data)).then((svc) => { if (alive && campus) campus.setRoadGraph(svc.graph); }).catch((e) => console.warn("road graph unavailable, drawing the plain roads", e));
@@ -66,6 +67,14 @@ export default function CampusMap({ youId = null, trip = null, tripInput = null,
         // labels: HTML buttons that follow each building's roof
         if (pins) {
           lab = new CSS2DRenderer(); lab.domElement.style.cssText = "position:absolute;inset:0;pointer-events:none;overflow:hidden"; host.appendChild(lab.domElement);
+          if (board) { // a swipe that starts on a pin or name still moves the map: once it travels, the drag is handed to the map (a tap stays a tap)
+            const layer = lab.domElement, canvas = stage.renderer.domElement; let start = null;
+            const press = (e) => { start = box.current?.dataset.trip || e.button !== 0 ? null : e; };
+            const drag = (e) => { if (!start || e.pointerId !== start.pointerId || Math.hypot(e.clientX - start.clientX, e.clientY - start.clientY) < 6) return; canvas.dispatchEvent(new PointerEvent("pointerdown", start)); start = null; };
+            const release = () => { start = null; };
+            layer.addEventListener("pointerdown", press); addEventListener("pointermove", drag); addEventListener("pointerup", release); addEventListener("pointercancel", release);
+            off.push(() => { removeEventListener("pointermove", drag); removeEventListener("pointerup", release); removeEventListener("pointercancel", release); });
+          }
           const list = campus.places.map((L) => { const el = document.createElement("div"); el.style.pointerEvents = "auto"; const o = new CSS2DObject(el); o.position.copy(L.pos); stage.scene.add(o); return { id: L.id, el, o, L, w: labelWidth(L.name, L.tier), roofY: L.pos.y - ROOF_LIFT }; });
           list.sort((a, b) => a.L.tier - b.L.tier); setMounts(list.map(({ id, el }) => ({ id, el, L: campus.places.find((p) => p.id === id) })));
           const kick = { n: 30 }; /* frames the tags are redrawn for even if the camera is still (first paint, resize, a building's head count changing) */ off.push(occupancy.subscribe(() => { kick.n = 30; })); const size = () => { const el = box.current; if (!el) return; /* React drops the ref as the screen closes, before the observer is disconnected */ lab.setSize(el.clientWidth, el.clientHeight); kick.n = 30; }; size(); ro = new ResizeObserver(size); ro.observe(box.current);
@@ -85,9 +94,10 @@ export default function CampusMap({ youId = null, trip = null, tripInput = null,
             for (const it of list) it.el.style.opacity = ""; // nearest-first by tier: show a label only if it is on screen, near enough for its tier, and clear of the ones already shown
             const w = box.current.clientWidth, h = box.current.clientHeight, dist = stage.camera.position.distanceTo(stage.controls.target), maxTier = box.current.dataset.labels === "off" ? 0 : dist > 300 ? 1 : dist > 120 ? 2 : 3, taken = [];
             const labelsOn = box.current.dataset.labels !== "off";
-            for (const it of list) { const isSel = it.id === sel.current; let show = isSel || it.L.tier <= maxTier || (labelsOn && occupancy.count(it.id) > 0); // a building with somebody inside keeps its tag, so its "N people inside" can be read from afar
+            for (const it of list) { const isSel = it.id === sel.current; if (board && !it.L.onBoard && !isSel) { it.el.style.visibility = "hidden"; continue; }
+              let show = isSel || it.L.tier <= maxTier || (labelsOn && occupancy.count(it.id) > 0); // a building with somebody inside keeps its tag, so its "N people inside" can be read from afar
               v.copy(it.L.pos).project(stage.camera); if (v.z > 1 || Math.abs(v.x) > 1.08 || Math.abs(v.y) > 1.08) show = false;
-              if (show) { const sx = (v.x * 0.5 + 0.5) * w, sy = (-v.y * 0.5 + 0.5) * h, r = [sx - it.w / 2, sy - 20, sx + it.w / 2, sy + 4]; if (!isSel && taken.some((t) => r[0] < t[2] && r[2] > t[0] && r[1] < t[3] && r[3] > t[1])) show = false; else taken.push(r); }
+              if (show) { const sx = (v.x * 0.5 + 0.5) * w, sy = (-v.y * 0.5 + 0.5) * h, r = board ? [sx - it.w / 2, sy - 34, sx + it.w / 2, sy + 32] : [sx - it.w / 2, sy - 20, sx + it.w / 2, sy + 4]; if (!isSel && taken.some((t) => r[0] < t[2] && r[2] > t[0] && r[1] < t[3] && r[3] > t[1])) show = false; else taken.push(r); }
               it.el.style.visibility = show ? "visible" : "hidden"; it.el.style.zIndex = isSel ? 9 : 4 - it.L.tier; } };
           // The name tags only need their screen positions recomputed when the camera moved or the box was resized: standing still costs nothing (before, every tag was re-projected on every frame).
           const pPos = new stage.THREE.Vector3(NaN, 0, 0), pQuat = new stage.THREE.Quaternion(); let pAsp = 0, pZoom = 0;
@@ -121,7 +131,7 @@ export default function CampusMap({ youId = null, trip = null, tripInput = null,
     (async () => {
       try {
         const { startTrip } = await import("../lib3d/travel.js"); if (dead) return; try { performance.mark("oau:trip-begin"); } catch {}
-        box.current.dataset.trip = "1";
+        box.current.dataset.trip = "1"; if (board) a.campus.setBoard(false);
         handle = await startTrip({ stage: a.stage, campus: a.campus, light: a.light, data: a.data }, { ...trip, input: tripCb.current.tripInput ?? {}, miniCanvas: () => tripCb.current.getMini?.() ?? null, previewCanvas: () => tripCb.current.getPreview?.() ?? null,
           // taking another player's car: the server decides (one thief wins; it is never retried, a second claim must not follow a first). The answer is { ok, veh, car, carColor, victim } or { ok: false, text }.
           // Skip Ride: tell the server so the fare can be accepted for a ride finished sooner than the road allows (lib/travelService.js tripSkip). A few tries: it is what the later payment rests on; the ride itself never waits for it.
@@ -155,7 +165,7 @@ export default function CampusMap({ youId = null, trip = null, tripInput = null,
       try { if (sync) sync.stop({ clear: true }); else call("/api/travel", { action: "trip" }); } catch { /* the server drops a silent traveller after a few seconds anyway */ }
       try { unhook?.(); } catch { /* ignore */ }
       try { handle?.dispose(); } catch (e) { console.warn("trip cleanup", e); }
-      tripRef.current = null; if (tripExit) tripExit.current = null; if (tripApi) tripApi.current = null; const el = box.current; if (el) { delete el.dataset.trip; delete el.dataset.tags; } const b = api.current; if (b) { const L = (entered ? b.campus.resolve(trip.to) : b.campus.resolve(trip.from)) ?? b.campus.resolve(trip.to); /* a trip that did not arrive (cancelled, refused, the fare failed) leaves the camera, like the player, where the server still has them */ if (L) b.stage.flyTo(L.x, 0, L.z, 70, 1.0); } };
+      tripRef.current = null; if (tripExit) tripExit.current = null; if (tripApi) tripApi.current = null; const el = box.current; if (el) { delete el.dataset.trip; delete el.dataset.tags; } const b = api.current; if (b) { if (board) b.campus.setBoard(true); const L = (entered ? b.campus.resolve(trip.to) : b.campus.resolve(trip.from)) ?? b.campus.resolve(trip.to); /* a trip that did not arrive (cancelled, refused, the fare failed) leaves the camera, like the player, where the server still has them */ if (L) b.stage.flyTo(L.x, 0, L.z, 70, 1.0); } };
   }, [trip?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { const a = api.current; if (a && billboards) a.campus.setBillboards(billboards); }, [billboards, mounts]);
@@ -170,7 +180,7 @@ export default function CampusMap({ youId = null, trip = null, tripInput = null,
   const onKey = (e) => { const k = e.key; if (k === "ArrowLeft") nudge(e.shiftKey ? { az: -0.25 } : { panX: -0.12 }); else if (k === "ArrowRight") nudge(e.shiftKey ? { az: 0.25 } : { panX: 0.12 }); else if (k === "ArrowUp") nudge(e.shiftKey ? { pol: -0.12 } : { panZ: 0.12 }); else if (k === "ArrowDown") nudge(e.shiftKey ? { pol: 0.12 } : { panZ: -0.12 }); else if (k === "+" || k === "=") nudge({ zoom: 0.85 }); else if (k === "-") nudge({ zoom: 1.18 }); else if (k === "Home") reset(); else return; e.preventDefault(); };
 
   return (
-    <div ref={box} className={"stage " + className} style={style} tabIndex={interactive ? 0 : -1} role={interactive ? "group" : "img"} data-labels={labels ? "on" : "off"} onKeyDown={interactive ? onKey : undefined}
+    <div ref={box} className={"stage " + className} style={style} tabIndex={interactive ? 0 : -1} role={interactive ? "group" : "img"} data-labels={labels ? "on" : "off"} data-board={board ? "" : undefined} onKeyDown={interactive ? onKey : undefined}
       aria-label={interactive ? "Interactive 3D map of the OAU campus. Drag to slide the map, pinch or scroll to zoom, right-drag to turn it. Arrow keys slide the map, shift and arrow keys turn it, plus and minus zoom, Home resets. Every place is also listed under Places." : zoomOnly ? "A 3D view of the OAU campus. Scroll, pinch or use the zoom buttons to zoom in and out." : "A 3D view of the OAU campus."}>
       <div data-canvas style={{ position: "absolute", inset: 0 }} />
       {failed && <p className="mut" style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", textAlign: "center", padding: 24 }}>The 3D map could not start on this device. You can still use Places to see everything.</p>}

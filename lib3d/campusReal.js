@@ -17,6 +17,7 @@ import { buildGrounds } from "./grounds.js";
 import { createSkyRig } from "./daylightRig.js";
 import { MAP_LOOK, LOOK_EX } from "./mapLook.js";
 import { createCampuslifeLook } from "./campuslife/index.js";
+import { buildNameBoard, onBoard } from "./nameBoard.js";
 
 export const S = SCENE_S;   // metres -> scene units
 export const EX = LOOK_EX;    // visual height scale (buildings only): 1 with the Campuslife look, 2 with the classic one
@@ -53,12 +54,12 @@ export function buildRealCampus(data, meta = {}, look = null) {
   // ---- ground: Campuslife grass, or patchy grass and sand that fades into the sky-blue at its rim (ground.js). Water stays blue. ----
   const ground = cl ? cl.ground : buildGround(data, S); root.add(ground);
   const rimKeep = data.places.filter((p) => p.x < b.x0 + 60 || p.x > b.x1 - 60 || p.z < b.z0 + 60 || p.z > b.z1 - 160).map((p) => [p.x, p.z, 60]).concat(corridorKeepOut(), connectorKeepOut());
-  let roadFlat = null, roadSurface = null, highway = null, furniture = null, roadScene = null, tripOn = false;
+  let waterMesh = null, roadFlat = null, roadSurface = null, highway = null, furniture = null, roadScene = null, tripOn = false;
   const edges = buildEdges(data, S, { keepOut: rimKeep, joins: tailJoins() }); root.add(edges.group); // roads that run off the map, and a belt of trees along its rim
   const skin = (kind, color) => { const map = cl?.areaMap(kind); return map ? { color: "#ffffff", map } : { color }; };
   const area = (list, { color, map }, y, o) => flat(list, color, y, { ...o, map });
   for (const m of [cl ? null : flat(data.areas.park, "#5aa064", 0.03, { layer: 2 }), flat(data.areas.sports, "#4c9a68", 0.035, { layer: 2 }), flat(data.areas.wood, "#2f6b3b", 0.04, { layer: 2 }), cl?.paths,
-    area(data.areas.pitch, skin("pitch", "#2fb98a"), 0.06, { layer: 3 }), flat(data.areas.water, cl ? "#4f8fbf" : "#2f6f95", 0.05, { layer: 3, rough: 0.15, metal: 0.2 }), area(data.areas.parking, skin("parking", "#46505c"), 0.06, { layer: 3 }), (roadFlat = flat(data.roads, "#343b46", 0.08, { layer: 4 }))]) if (m) root.add(m);
+    area(data.areas.pitch, skin("pitch", "#2fb98a"), 0.06, { layer: 3 }), (waterMesh = flat(data.areas.water, cl ? "#4f8fbf" : "#2f6f95", 0.05, { layer: 3, rough: 0.15, metal: 0.2 })), area(data.areas.parking, skin("parking", "#46505c"), 0.06, { layer: 3 }), (roadFlat = flat(data.roads, "#343b46", 0.08, { layer: 4 }))]) if (m) root.add(m);
 
   // ---- buildings: real footprints. Campuslife look: lib3d/campuslife/ (facades and roofs). Classic: merged into one wall mesh and one roof mesh ----
   const placeAt = new Map(); for (const p of data.places) if (p.bid != null) placeAt.set(p.bid, p);
@@ -87,7 +88,7 @@ export function buildRealCampus(data, meta = {}, look = null) {
   const roofOf = (bd) => (cl?.tops.get(bd.id) ?? bd.h) * S * EX;
 
   // ---- the Motion Ground and the Religious Ground (game placements in clear space; mapExtras.js) ----
-  if (data.grounds) root.add(buildGrounds(data.grounds, { S, EX }));
+  const groundsGroup = data.grounds ? buildGrounds(data.grounds, { S, EX }) : null; if (groundsGroup) root.add(groundsGroup);
 
   // ---- trees: only inside the wooded area the map actually shows ----
   let forest = null;
@@ -114,7 +115,7 @@ export function buildRealCampus(data, meta = {}, look = null) {
     else if (bd) { h = bd.h; top = roofOf(bd); if (p.id === "amphitheatre" && !cl) top = 4.5 * S * EX; }
     else { h = null; top = 1.6; if (!NO_PIN.has(p.id)) { const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, top, 6), pinMat), cap = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), pinMat); pole.position.set(x, top / 2, z); cap.position.set(x, top, z); root.add(pole, cap); } } // no footprint known: a marker, not an invented building (except where the place is an open field that needs no marker)
     const pos = new THREE.Vector3(x, top + 1.2, z); anchors.set(p.id, pos);
-    places.push({ ...meta[p.id], id: p.id, name: p.name, kind: p.kind, tier: p.tier, conf: p.conf, src: p.src, x, z, h, hSrc: bd?.hSrc ?? null, hasFootprint: !!bd, approx: p.conf === "approximate" || p.conf === "game", offmap: !!p.offmap, unnamed: !!p.unnamed, osmLabel: p.osmLabel, pos, radius: bd ? Math.max(3, Math.sqrt(bd.area) * S * 0.7) : p.kind === "billboard" ? 1.3 : 3 });
+    places.push({ ...meta[p.id], onBoard: onBoard(p), id: p.id, name: p.name, kind: p.kind, tier: p.tier, conf: p.conf, src: p.src, x, z, h, hSrc: bd?.hSrc ?? null, hasFootprint: !!bd, approx: p.conf === "approximate" || p.conf === "game", offmap: !!p.offmap, unnamed: !!p.unnamed, osmLabel: p.osmLabel, pos, radius: bd ? Math.max(3, Math.sqrt(bd.area) * S * 0.7) : p.kind === "billboard" ? 1.3 : 3 });
   }
   const sel = new THREE.Mesh(new THREE.RingGeometry(1, 1.2, 48), new THREE.MeshBasicMaterial({ color: "#3fd08a", transparent: true, opacity: 0.9, side: THREE.DoubleSide })); sel.rotation.x = -Math.PI / 2; sel.visible = false; root.add(sel);
   /** Any place the player can pick: a named place, or a building with no name ("bld_12"). Returns { id, x, z, radius, pos, bid } in scene units, or null. */
@@ -127,12 +128,13 @@ export function buildRealCampus(data, meta = {}, look = null) {
   const tripMode = (on) => { tripOn = on; root.traverse((o) => { if (o.userData?.layerY != null) o.position.y = on ? o.userData.layerY * TRIP_LOWER : o.userData.layerY; }); edges.group.traverse((o) => { if (o.name === "road-stubs") { o.userData.layerY ??= o.position.y; o.position.y = on ? o.userData.layerY * TRIP_LOWER : o.userData.layerY; } }); };
 
   /** Which place is under a raycaster? Returns a place id, "bld_<n>" for a building with no name, or null. */
-  const pick = (ray) => { const bh = ray.intersectObjects(bb.meshes, false)[0], hit = ray.intersectObjects(solids, false)[0]; if (bh && (!hit || bh.distance <= hit.distance)) return bh.object.userData.placeId; if (!hit) return null;
+  const pick = (ray) => { const bh = ray.intersectObjects(bb.meshes, false)[0], hit = ray.intersectObjects(boardOn ? board.meshes : solids, false)[0]; if (bh && (!hit || bh.distance <= hit.distance)) return bh.object.userData.placeId; if (!hit) return null;
+    if (boardOn) return hit.object.userData.placeId;
     let bid; if (cl) bid = cl.buildingOf(hit); else { const isW = hit.object === wallMesh, v = hit.face.a; bid = ranges.find((q) => (isW ? v >= q.s0 && v < q.s1 : v >= q.c0 && v < q.c1))?.bid ?? null; }
     return bid != null ? placeAt.get(bid)?.id ?? "bld_" + bid : null; };
   /** A building's drawn height in metres times EX: what can hide a name tag behind it. */
   const drawnHeight = (bd) => roofOf(bd) / S;
-  const extent = Math.max(x1 - x0, z1 - z0) / 2, dispose = () => { dropRoads(); bb.dispose(); edges.dispose(); root.traverse((o) => { o.geometry?.dispose?.(); const m = o.material; (Array.isArray(m) ? m : m ? [m] : []).forEach((q) => q.dispose()); }); win?.map.dispose(); win?.emis.dispose(); cl?.dispose(); };
+  const extent = Math.max(x1 - x0, z1 - z0) / 2, dispose = () => { setBoard(false); board?.dispose(); if (board) root.remove(board.group); dropRoads(); bb.dispose(); edges.dispose(); root.traverse((o) => { o.geometry?.dispose?.(); const m = o.material; (Array.isArray(m) ? m : m ? [m] : []).forEach((q) => q.dispose()); }); win?.map.dispose(); win?.emis.dispose(); cl?.dispose(); };
   const setBillboards = (list) => bb.setBoards(list);
   // ---- night: lit windows and street lights ----
   // `n` is the night level (0 day .. 1 night, lib3d/daylight.js), arriving from the sky rig a few times a minute at most. Windows are the wall material's emissive map (the lit panes of the
@@ -154,6 +156,17 @@ export function buildRealCampus(data, meta = {}, look = null) {
       const kk = blocked ? 0.0001 : k; d.rotation.set(0, 0, 0); d.scale.setScalar(kk); d.position.set(x * S, 0.5 * kk, z * S); d.updateMatrix(); tk.setMatrixAt(i, d.matrix); d.position.set(x * S, 1.5 * kk, z * S); d.updateMatrix(); cr.setMatrixAt(i, d.matrix);
     }); void c; tk.instanceMatrix.needsUpdate = cr.instanceMatrix.needsUpdate = true;
   };
+  /** The overview board (lib3d/nameBoard.js): only named buildings with an interior are drawn. Off puts the full campus back exactly as it was. */
+  let board = null, boardOn = false; const hidden = new Map();
+  const applyBoard = () => {
+    for (const [o, was] of hidden) o.visible = was; hidden.clear();
+    if (board) board.group.visible = boardOn;
+    bb.setShowcase(boardOn);
+    if (!boardOn) return;
+    const keep = new Set([board.group, bb.group, sel, edges.group, roadFlat, roadSurface, highway, waterMesh, groundsGroup]);
+    for (const o of root.children) if (!keep.has(o)) { hidden.set(o, o.visible); o.visible = false; }
+  };
+  const setBoard = (on) => { boardOn = !!on; if (boardOn && !board) { board = buildNameBoard(data, S); root.add(board.group); } applyBoard(); };
   const dropRoads = () => {
     for (const g of [roadSurface, highway, furniture]) if (g) root.remove(g);   // the groups are this map's own; the geometry, materials and textures inside belong to the road cache (lib3d/roadAssets.js)
     roadSurface = highway = furniture = null; roadScene?.release(); roadScene = null;
@@ -161,7 +174,7 @@ export function buildRealCampus(data, meta = {}, look = null) {
   };
   const setRoadGraph = (graph) => {
     dropRoads();
-    if (!graph) { cl?.setRoadGraph(null); clearForest(null); if (roadFlat) { roadFlat.visible = true; roadFlat.material.color.set("#343b46"); roadFlat.userData.layerY = ROAD_LAYER_Y; } tripMode(tripOn); return; }
+    if (!graph) { cl?.setRoadGraph(null); clearForest(null); if (roadFlat) { roadFlat.visible = true; roadFlat.material.color.set("#343b46"); roadFlat.userData.layerY = ROAD_LAYER_Y; } tripMode(tripOn); applyBoard(); return; }
     roadScene = acquireRoadScene(graph, S, ROAD_LAYER_Y); ({ surface: roadSurface, highway, furniture } = roadScene);   // built once per graph, reused by every later map
     root.add(roadSurface); if (highway) root.add(highway);
     root.add(furniture);   // street lights, trees and stop signs, placed from the graph
@@ -170,10 +183,11 @@ export function buildRealCampus(data, meta = {}, look = null) {
     verge = cl?.setRoadGraph(graph) ?? null; if (verge) root.add(verge);   // laterite verges, and no plant on a carriageway
     if (roadFlat) roadFlat.visible = false;   // the old polygons include roads that were pruned or straightened: the graph is the road now
     tripMode(tripOn);
+    applyBoard();
   };
   /** Takes decoration (the Campuslife planting) out of these rings of [x, z] metres: the home compound stands there. [] puts it back. */
   const clearScenery = (rings) => cl?.clear(rings);
-  return { root, look: cl ? "campuslife" : "classic", clearScenery, drawnHeight, anchors, places, pick, resolve, update, setNight, setSelected, setYou, tripMode, setTripMode: tripMode, setRoadGraph, setBillboards, dispose, bounds: { x0, x1, z0, z1 }, extent, attribution: data.meta.attribution,
+  return { root, look: cl ? "campuslife" : "classic", clearScenery, drawnHeight, anchors, places, pick, resolve, update, setNight, setSelected, setYou, tripMode, setTripMode: tripMode, setRoadGraph, setBillboards, setBoard, dispose, bounds: { x0, x1, z0, z1 }, extent, attribution: data.meta.attribution,
     camera: { home: { x: 0, z: 8, dist: 210, az: 0.7, pol: 0.95 }, min: 10, max: 520 } };
 }
 

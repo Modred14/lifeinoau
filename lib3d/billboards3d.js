@@ -79,8 +79,10 @@ export function buildBillboards(entries) {
     if (force || b.shown !== key) { draw(); b.tex.needsUpdate = true; b.shown = key; } };
   const setBoards = (list) => { for (const q of list) { const id = "bb_" + q.n, b = boards.get(id); if (!b) continue; b.data = { posters: q.posters ?? [], free: q.free ?? BILLBOARD.SLOTS }; paint(b, true); } };
   for (const b of boards.values()) paint(b, true);
+  // on the overview board each billboard is drawn large and turned to the viewer, so its poster can be read; off puts it back on its real footing
+  const setShowcase = (on) => { for (const g of group.children) { g.userData.yaw ??= g.rotation.y; g.rotation.y = on ? 0 : g.userData.yaw; g.scale.setScalar(on ? S * 5.5 : S); } };
   let acc = 0;
   const update = (dt) => { acc += dt; if (acc < 0.5) return; acc = 0; for (const b of boards.values()) paint(b, false); };
   const dispose = () => { for (const b of boards.values()) { b.tex.dispose(); b.scr.dispose(); } for (const k of Object.keys(geo)) geo[k]?.dispose?.(); for (const m of [concrete, steel, frameM, lamp, hidden]) m.dispose(); };
-  return { group, meshes, setBoards, update, height: (POST_H + H) * S, dispose };
+  return { group, meshes, setBoards, setShowcase, update, height: (POST_H + H) * S, dispose };
 }

@@ -849,3 +849,20 @@ input[type="checkbox"] {
 .bl .occ::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--green-text); flex: none; }
 @keyframes occ-in { from { opacity: 0; transform: translateX(-50%) translateY(-3px); } }
 @media (prefers-reduced-motion: reduce) { .bl .occ { animation: none; } }
+
+/* ---- /map overview board: a dark name pill over a round coloured pin (not during a trip) ---- */
+.stage[data-board]:not([data-trip]) .bl { flex-direction: column; gap: 3px; background: none; border: 0; box-shadow: none; padding: 0; backdrop-filter: none; --pin: #53627a; }
+.stage[data-board]:not([data-trip]) .bl > span:first-of-type { background: #252b3b; color: #fff; padding: 4px 9px; border-radius: 7px; font-weight: 700; white-space: nowrap; }
+.stage[data-board]:not([data-trip]) .bl > svg { order: 2; box-sizing: content-box; width: 16px; height: 16px; padding: 5px; border-radius: 50%; color: #fff; background: var(--pin); border: 2px solid #fff; }
+.stage[data-board]:not([data-trip]) .bl[aria-pressed="true"] > svg { outline: 3px solid #f5b72e; }
+.stage[data-board] .bl[data-kind="hostel"], .stage[data-board] .bl[data-kind="block"] { --pin: #d9603a; }
+.stage[data-board] .bl[data-kind="faculty"], .stage[data-board] .bl[data-kind="lecture"] { --pin: #2f73c2; }
+.stage[data-board] .bl[data-kind="bank"], .stage[data-board] .bl[data-kind="worship"] { --pin: #16877a; }
+.stage[data-board] .bl[data-kind="shop"] { --pin: #dc3b6a; }
+.stage[data-board] .bl[data-kind="club"], .stage[data-board] .bl[data-kind="library"], .stage[data-board] .bl[data-kind="admin"] { --pin: #7a52cc; }
+.stage[data-board] .bl[data-kind="sports"] { --pin: #c18a12; }
+.stage[data-board] .bl[data-kind="hospital"] { --pin: #cf343c; }
+.stage[data-board]:not([data-trip]) .bl { touch-action: none; }
+.stage[data-board]:not([data-trip]) .bl { height: auto; max-width: none; }
+.stage[data-board]:not([data-trip]) .bl > svg { flex: none; }
+.stage[data-board]:not([data-trip]) .bl > span:first-of-type { flex: none; max-width: 190px; }
