@@ -18,7 +18,7 @@ const lanesOf = (c) => g.lanes.filter((l) => l.edge === c.edge && !l.hw).map((l)
 const rng = (seed) => () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
 
 /** Run ambient traffic around crossing `c`; `person(t)` returns the person to stand there at time t (or null). Returns how many vehicles drove over the crossing while the person was in the road/at the edge, and in total. */
-function run(c, lanes, person, { yieldToPeople = true, seconds = 240, warm = 20 } = {}) {
+function run(c, lanes, person, { yieldToPeople = true, seconds = 240, warm = 20, near = false } = {}) {
   const sim = createTrafficSim({ graph: g, world: svc.world, focus: () => c, rnd: rng(11), yieldToPeople }); const at = new Map(), pos = new Map(); let over = 0, total = 0, after = 0;
   for (let i = 0; i < seconds * 20; i++) {
     const t = i / 20, q = t >= warm ? person?.(t) : null; if (q) sim.setPerson("t", { ...q, ok: true }); else sim.removePerson("t"); sim.update(1 / 20);
@@ -26,7 +26,7 @@ function run(c, lanes, person, { yieldToPeople = true, seconds = 240, warm = 20 
       if (a.done) continue; const sg = a.route.segs[a.si]; if (sg.kind !== "lane") { pos.delete(a.id); continue; }
       const cl = lanes.find((l) => l.id === sg.id); if (!cl) { pos.delete(a.id); continue; }
       const mark = sg.start + (cl.s - sg.s0), front = a.s + a.len / 2, was = pos.get(a.id); pos.set(a.id, front);
-      if (was != null && was < mark && front >= mark && t >= warm) { total++; if (q) over++; else if (t > 140) after++; }
+      if (was != null && was < mark && front >= mark && t >= warm) { total++; if (q) { if (!near) over++; else { const pt = g.lanes[cl.id].path.at(cl.s, {}); if (Math.hypot(q.x - pt.x, q.z - pt.z) < 2.0) over++; } } else if (t > 140) after++; }
     }
   }
   return { over, total, after };
@@ -36,10 +36,10 @@ let best = null;
 for (const c of g.crossings.filter((c, i) => i % 3 === 0)) { const ls = lanesOf(c); if (!ls.length) continue; const r = run(c, ls, null, { seconds: 90 }); if (!best || r.total > best.r.total) best = { c, ls, r }; }
 ok("a crossing with real traffic was found (" + best.r.total + " vehicles in 70 s)", best.r.total >= 4);
 const { c, ls } = best, lat = (ac) => ({ x: c.x - c.hz * ac, z: c.z + c.hx * ac }), standOn = () => ({ ...lat(0), vx: 0, vz: 0 });
-const onRoad = (t) => standOn();
+const onRoad = () => { const pt = g.lanes[ls[0].id].path.at(ls[0].s, {}); return { x: pt.x, z: pt.z, vx: 0, vz: 0 }; };   // standing in the middle of a lane: drivers in that lane keep waiting (after 5 s the other lanes may go on, which is why only this lane is counted)
 
 const during = (f) => (t) => (t < 140 ? f() : null);   // a person is there from 20 s to 140 s, then walks off
-const stopped = run(c, ls, during(onRoad)), control = run(c, ls, during(onRoad), { yieldToPeople: false });
+const stopped = run(c, ls, during(onRoad), { near: true }), control = run(c, ls, during(onRoad), { yieldToPeople: false, near: true });
 console.log("person on the crossing: vehicles over it with the rule", stopped.over, "(of", stopped.total, "in all), without", control.over);
 ok(`nobody drives over a person on the crossing (${stopped.over})`, stopped.over <= 1);
 ok(`control: without the rule vehicles do drive over (${control.over}), so the check can fail`, control.over >= 3);
@@ -47,7 +47,8 @@ ok("and traffic moves on once the person has gone: " + stopped.after + " vehicle
 
 // at the kerb, walking onto the road: they stop too; standing still at the kerb or walking along the pavement: they do not
 const kerb = c.half + 0.8;
-const walkingOn = run(c, ls, during(() => ({ ...lat(kerb), vx: c.hz * 1.3, vz: -c.hx * 1.3 })));    // velocity pointing at the road centre line (from +ac side)
+const first5 = (f) => (t) => (t < 25 ? f() : null);   // drivers give way for 5 s at most to somebody who only stands at the edge, so this is judged over the first 5 s
+const walkingOn = run(c, ls, first5(() => ({ ...lat(kerb), vx: c.hz * 1.3, vz: -c.hx * 1.3 })));    // velocity pointing at the road centre line (from +ac side)
 const standing = run(c, ls, during(() => ({ ...lat(kerb), vx: 0, vz: 0 })));
 const along = run(c, ls, during(() => ({ ...lat(kerb), vx: c.hx * 1.4, vz: c.hz * 1.4 })));
 console.log("at the kerb: walking onto the road over", walkingOn.over, "| standing", standing.over, "| walking along", along.over);
