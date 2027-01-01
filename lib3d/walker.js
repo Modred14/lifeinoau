@@ -162,6 +162,7 @@ export class Walker {
     const vmax = (run ? WALK_SPEED.run : WALK_SPEED.walk) * mag * (this.indoor ? INDOOR_SPEED : 1), tx = dx * vmax, tz = dz * vmax;
     // speed up and slow down at a steady rate (so a tap does not teleport and a release does not snap to a stop)
     const ax = tx - this.vx, az = tz - this.vz, am = Math.hypot(ax, az), maxA = (this.indoor ? (mag > 0 ? INDOOR_ACCEL[0] : INDOOR_ACCEL[1]) : (mag > 0 ? 26 : 34)) * dt; if (am > maxA) { this.vx += (ax / am) * maxA; this.vz += (az / am) * maxA; } else { this.vx = tx; this.vz = tz; }
+    if (this.indoor && manual) this._easeThroughDoor(dt, dx, dz);
     const r = this.world.moveCircle(this.x, this.z, this.vx * dt, this.vz * dt, WALK_R, { ignore: this.ignore }); this.x = r.x; this.z = r.z; this.blocked = r.hit;
     if (r.hit) { const d = this.vx * r.nx + this.vz * r.nz; if (d < 0) { this.vx -= d * r.nx; this.vz -= d * r.nz; } }
     this.speed = Math.hypot(this.vx, this.vz);
@@ -171,6 +172,17 @@ export class Walker {
     const fx = mag > 0 ? dx : this.speed > 0.4 ? this.vx / this.speed : 0, fz = mag > 0 ? dz : this.speed > 0.4 ? this.vz / this.speed : 0;
     if (fx || fz) { const want = Math.atan2(fx, fz), cur = Math.atan2(this.hx, this.hz); let d = ((want - cur + Math.PI * 3) % (Math.PI * 2)) - Math.PI; const a = cur + d * (1 - Math.exp(-14 * dt)); this.hx = Math.sin(a); this.hz = Math.cos(a); }
     if (this.path && this.mode === "auto") this._check();
+  }
+  /** Indoors a doorway is barely wider than a person: when the way straight ahead is blocked but a step to one side is clear, drift that way, so the stick need not be aimed exactly. */
+  _easeThroughDoor(dt, dx, dz) {
+    const clear = (ax, az, bx, bz) => this.world.segmentClear(ax, az, bx, bz, WALK_R, { ignore: this.ignore }), { x, z } = this, AHEAD = 0.7;
+    if (clear(x, z, x + dx * AHEAD, z + dz * AHEAD)) return;
+    for (const o of [0.15, -0.15, 0.3, -0.3, 0.45, -0.45]) {
+      const sx = x - dz * o, sz = z + dx * o;
+      if (!clear(x, z, sx, sz) || !clear(sx, sz, sx + dx * AHEAD, sz + dz * AHEAD)) continue;
+      const step = Math.sign(o) * Math.min(Math.abs(o), 1.2 * dt), m = this.world.moveCircle(x, z, -dz * step, dx * step, WALK_R, { ignore: this.ignore });
+      this.x = m.x; this.z = m.z; return;
+    }
   }
   /** The point to walk at, 1.4 m ahead along the route, and how hard to walk (easing off over the last metre or so). */
   _carrot() {

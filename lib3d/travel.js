@@ -383,18 +383,19 @@ export async function startTrip(env, o) {
     const fw = frame({ inVeh: false, speed: 0, zoom: zoomW, pitch: userPitch }), fv = frame({ inVeh: true, speed: sp, zoom: zoomV, pitch: userPitch }), fr = { back: lerp(fw.back, fv.back, m), height: lerp(fw.height, fv.height, m), aim: lerp(fw.aim, fv.aim, m), fov: lerp(fw.fov, fv.fov, m) };
     // inside the house the camera comes closer and higher (and back to the street framing as you step out, eased: never a cut), sized to the house so a small room is not all wall
     indoorCam = ease(indoorCam, homeNow && !inVeh ? 1 : 0, 2.2, dt);
-    if (indoorCam > 0.001 && o.home?.room) { const rm = o.home.room, small = Math.min(rm.w, rm.d) * 0.9, back = Math.max(3.6, Math.min(5.2, small * 0.75)); fr.back = lerp(fr.back, Math.min(fr.back, back), indoorCam); fr.height = lerp(fr.height, Math.max(fr.height, 5.4), indoorCam); fr.aim = lerp(fr.aim, 1.1, indoorCam); }
+    // indoors: a steady three-quarter view over the player's shoulder, the same distance in every room. Walls in the way are cut down (lib3d/homeCompound.js), so the camera is never pushed in.
+    if (indoorCam > 0.001) { const back = 4.6 * zoomW * (cam.aspect < 0.9 ? 1.3 : 1); fr.back = lerp(fr.back, back, indoorCam); fr.height = lerp(fr.height, 1 + back * clamp(0.78 + userPitch, 0.45, 1.5), indoorCam); fr.aim = lerp(fr.aim, 1, indoorCam); fr.fov = lerp(fr.fov, 46, indoorCam); }
     const cut = homeView === "cutaway" && !!home && !inVeh; if (cut) { fr.back = Math.min(fr.back, 4.5); fr.height = Math.max(fr.height, 12); fr.aim = 0.4; }   // the house seen from above, roof off: the whole inside in view
     const yaw = camYaw + userYaw, bx = Math.sin(yaw), bz = Math.cos(yaw);
     camPt.x = tgt.x; camPt.z = tgt.z;
     // a wall between the person and the camera (centre and either side, so corners too) pulls the camera in at once; it eases back out when the wall is gone
     vehH = ease(vehH, v && flow.own ? (v.h ?? 0) * m : 0, 5, dt);
-    const wantBack = clearBack(vehH > 2.5 || cut ? null : svc.world, tgt.x, tgt.z, bx, bz, fr.back, 0.7, homeNow ? 0.28 : 0.5);
+    const wantBack = clearBack(vehH > 2.5 || cut || (homeNow && !inVeh) ? null : svc.world, tgt.x, tgt.z, bx, bz, fr.back, 0.7, homeNow ? 0.28 : 0.5);
     camBack = homeNow && !inVeh ? (wantBack < camBack ? ease(camBack, wantBack, 7, dt) : ease(camBack, wantBack, 1.8, dt)) : followBack(camBack, wantBack, dt);   // indoors a wall pulls the camera in smoothly (and a doorway's jambs never make it flutter); it eases out slowly   // high on the deck the walls below are not in the camera's way
     const hgt = fr.height * (0.7 + 0.3 * Math.min(1, camBack / fr.back)), cx = tgt.x + bx * camBack, cz = tgt.z + bz * camBack, k = 1 - Math.exp(-dt * (time < 1.4 ? 3.2 : 12)), ky = 1 - Math.exp(-dt * (time < 1.4 ? 3.2 : 7));
     cam.position.x += (cx * S - cam.position.x) * k; cam.position.z += (cz * S - cam.position.z) * k; cam.position.y += ((hgt + vehH) * S - cam.position.y) * ky;
     // look a little ahead of a walking person, so where they are going stays in view; smoothed so a change of direction never snaps the view
-    const leadWant = !inVeh && WK.speed > 0.3 ? Math.min(CAM.walk.lead, WK.speed * 0.8) : 0; leadX = ease(leadX, P.hx * leadWant, 2.5, dt); leadZ = ease(leadZ, P.hz * leadWant, 2.5, dt);
+    const leadWant = !inVeh && !homeNow && WK.speed > 0.3 ? Math.min(CAM.walk.lead, WK.speed * 0.8) : 0; leadX = ease(leadX, P.hx * leadWant, 2.5, dt); leadZ = ease(leadZ, P.hz * leadWant, 2.5, dt);
     const ahead = m * Math.min(10, sp * 0.1); ctl.target.set((tgt.x + leadX - bx * ahead) * S, (fr.aim + vehH) * S, (tgt.z + leadZ - bz * ahead) * S); cam.lookAt(ctl.target);
     if (Math.abs(cam.fov - fr.fov) > 0.05) { cam.fov += (fr.fov - cam.fov) * (1 - Math.exp(-dt * 4)); cam.updateProjectionMatrix(); }
   }

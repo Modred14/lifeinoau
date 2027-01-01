@@ -12,7 +12,7 @@ import * as THREE from "three";
 import { homeStyle, UPPER_H, EAVE, ridgeRise } from "../lib/homeStyle.js";
 import { layoutOf } from "../lib/layouts.js";
 
-export const WALL_T = 0.24, DOOR_W = 0.9, DOOR_H = 2.2, HOLE_W = 1.04;
+export const WALL_T = 0.24, DOOR_W = 0.96, DOOR_H = 2.45, HOLE_W = 1.1; // in cells (0.9 m): about a 0.9 m x 2.2 m door
 const GROUND_Y = -0.36;
 
 const wallXOf = (side, at, W, D) => ({ N: at - W / 2, S: W / 2 - at, W: D / 2 - at, E: at - D / 2 })[side];

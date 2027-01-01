@@ -1,4 +1,4 @@
-const CACHE = "oau-campus-v7"; // the page shell and the app's own hashed files (/_next/static): replaced by a new name when this file's rules change
+const CACHE = "oau-campus-v8"; // the page shell and the app's own hashed files (/_next/static): replaced by a new name when this file's rules change
 // 3D models, map data and textures live in their OWN cache, shared with the page (lib3d/assets/store.js uses the same name). Every file in it has a content hash in its URL (?v=...), so an entry can
 // never go stale and the cache is NOT thrown away on a new deployment: files whose hash did not change are kept, files that are no longer in /asset-manifest.json are deleted (pruneAssets).
 const ASSETS = "oau-assets-v1";
@@ -6,7 +6,7 @@ const ASSET_ROOTS = ["/models/", "/data/", "/textures/", "/maps/"]; // /audio/ i
 const isAsset = (pathname) => ASSET_ROOTS.some((root) => pathname.startsWith(root));
 const SHELL = ["/", "/home", "/offline.html"]; // /home is the installed app's start_url (see src/app/manifest.js); /play only redirects to it
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)));
+  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)).then(() => refreshHome()).then((r) => r.saved).catch((e) => console.warn("could not save /home ahead", e)));
 });
 self.addEventListener("message", (event) => {
   if (event.data?.type === "SKIP_WAITING") self.skipWaiting();
@@ -32,10 +32,31 @@ async function pruneAssets() {
 self.addEventListener("activate", (event) => {
   event.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((key) => key === "offline-v1" || key.startsWith("oau-campus-") && key !== CACHE).map((key) => caches.delete(key)))).then(() => pruneAssets()).then(() => self.clients.claim()));
 });
+// The new page is only saved after every script and stylesheet it names has been saved, so a saved page never points at files a deployment has removed.
+async function refreshHome() {
+  const response = await fetch("/home", { cache: "no-cache" });
+  if (response.redirected) return Response.redirect(response.url); // a navigation may not be answered with a followed redirect
+  if (!response.ok) return response;
+  const copy = response.clone();
+  const save = response.clone().text().then(async (html) => {
+    const cache = await caches.open(CACHE);
+    const files = [...new Set(html.match(/\/_next\/static\/[^"'\\\s)]+\.(?:js|css)/g) || [])];
+    await Promise.all(files.map(async (file) => { if (!(await cache.match(file))) await cache.add(file); }));
+    await cache.put("/home", copy);
+  }).catch(() => {});
+  return Object.assign(response, { saved: save });
+}
 self.addEventListener("fetch", (event) => {
   const request = event.request, url = new URL(request.url);
   if (request.method !== "GET" || url.origin !== self.location.origin || url.pathname.startsWith("/api/")) return;
   if (request.mode === "navigate") {
+    // /home opens from the saved page at once, and a newer copy is saved in the background for next time
+    if (url.pathname === "/home") {
+      const fresh = refreshHome();
+      event.waitUntil(fresh.then((r) => r.saved).catch(() => {}));
+      event.respondWith(caches.open(CACHE).then(async (cache) => (await cache.match("/home")) || fresh.catch(() => caches.match("/offline.html"))));
+      return;
+    }
     event.respondWith(fetch(request).catch(async () => await caches.match(url.pathname) || await caches.match("/offline.html")));
     return;
   }
@@ -65,7 +86,7 @@ self.addEventListener("fetch", (event) => {
     if (response.ok && response.type === "basic") {
       await cache.put(request, response.clone());
       const keys = await cache.keys();
-      for (const key of keys.slice(0, Math.max(0, keys.length - 220))) if (!SHELL.includes(new URL(key.url).pathname)) await cache.delete(key);
+      for (const key of keys.slice(0, Math.max(0, keys.length - 400))) if (!SHELL.includes(new URL(key.url).pathname)) await cache.delete(key);
     }
     return response;
   }));

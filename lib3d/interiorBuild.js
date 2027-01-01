@@ -8,7 +8,7 @@ import { tierOf, finishFor, roughnessOf } from "../lib/homeFinish.js";
 import { entranceOf, HOLE_W } from "./houseShell.js";
 
 export const PT = 0.16;        // an inner wall is this thick (about 14 cm)
-export const DOOR_H = 2.2, DOOR_LEAF_W = 0.94, SKIRT_H = 0.12;
+export const DOOR_H = 2.45, DOOR_LEAF_W = 0.94, SKIRT_H = 0.12;
 const OPEN_AT = 1.7, CLOSE_AT = 2.4, HEAR = 9; // cells: a door opens when someone is this near, closes when they are this far, and is heard within HEAR
 
 const hash = (a, b, c = 0) => { let h = (a * 374761393 + b * 668265263 + c * 2147483647) | 0; h = (h ^ (h >>> 13)) * 1274126177 | 0; return ((h ^ (h >>> 16)) >>> 0) / 4294967295; };

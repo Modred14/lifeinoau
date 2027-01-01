@@ -5,7 +5,7 @@
 // Browser side (three.js). The pure parts (lot, site, collision) are in homeLot.js / homeSite.js and are tested headlessly.
 import * as THREE from "three";
 import { buildPlot, GROUND } from "./plot3d.js";
-import { buildHouseShell, WALL_T, entranceOf, HOLE_W } from "./houseShell.js";
+import { buildHouseShell, WALL_T, entranceOf, HOLE_W, DOOR_H } from "./houseShell.js";
 import { buildFurniture } from "./furnitureModels.js";
 import { nightLevel } from "./daylight.js";
 import { indoorFillIntensity } from "../lib/homeCamera.js";
@@ -46,14 +46,17 @@ export function createHomeCompound({ parent, svc, room, items = [], vehicles = [
   const plot = buildPlot(room, { mat, tree, embedded: true }); frame.add(plot.group);
   const shell = buildHouseShell(room, WALL_H); frame.add(shell.group);
   // the walls behind the cladding: a solid house (nobody goes inside here; the door leads to the home screen), a shade inside the cladding so the two never fight
-  const W = room.w, D = room.d, indoor = []; let fin = null; // fin: the rooms' partitions, doors, floors and lamps (lib3d/interiorBuild.js)
+  const W = room.w, D = room.d, indoor = [], cutWalls = []; let fin = null; // fin: the rooms' partitions, doors, floors and lamps (lib3d/interiorBuild.js)
   if (!interior) { const core = new THREE.Mesh(new THREE.BoxGeometry(W + WALL_T * 2 - 0.1, WALL_H, D + WALL_T * 2 - 0.1), mat("#2a2622", { roughness: 1 })); core.position.y = WALL_H / 2; frame.add(core); }
   else { // a house you can walk into: the inner faces of the four walls (a doorway in the front one) and the things that stand indoors
-    const ent = entranceOf(room), wallM = mat("#dcd5c5", { roughness: 0.95 }), HW = HOLE_W / 2, DOOR_TOP = 2.32, T = 0.06;
+    const ent = entranceOf(room), wallM = mat("#dcd5c5", { roughness: 0.95 }), HW = HOLE_W / 2, DOOR_TOP = DOOR_H + 0.12, T = 0.06;
     const interiorG = new THREE.Group(); interiorG.name = "home-interior"; frame.add(interiorG);
-    const panel = (w, h, x, y, z, rotY) => { const g = new THREE.Mesh(new THREE.BoxGeometry(w, h, T), wallM); g.position.set(x, y, z); g.rotation.y = rotY; g.receiveShadow = true; interiorG.add(g); };
+    const panel = (w, h, x, y, z, rotY) => { const g = new THREE.Mesh(new THREE.BoxGeometry(w, h, T), wallM); g.position.set(x, y, z); g.rotation.y = rotY; g.receiveShadow = true; (into ?? interiorG).add(g); };
     const sides = { N: [0, -D / 2 + T / 2, 0, W], S: [0, D / 2 - T / 2, 0, W], W: [-W / 2 + T / 2, 0, Math.PI / 2, D], E: [W / 2 - T / 2, 0, Math.PI / 2, D] };
+    let into = null;
     for (const [k, [x, z, rot, len]] of Object.entries(sides)) {
+      into = new THREE.Group(); interiorG.add(into); // one group per wall, standing on the floor, so it can be lowered as a whole
+      cutWalls.push({ g: into, nx: k === "E" ? 1 : k === "W" ? -1 : 0, nz: k === "S" ? 1 : k === "N" ? -1 : 0 });
       if (k !== ent.side) { panel(len, WALL_H, x, WALL_H / 2, z, rot); continue; }
       const along = k === "S" || k === "N" ? ent.cx : ent.cz, put = (lo, hi, y, h) => { if (hi - lo < 0.02) return; const c = (lo + hi) / 2; if (rot) panel(hi - lo, h, x, y, z + c, rot); else panel(hi - lo, h, x + c, y, z, rot); };
       put(-len / 2, along - HW, WALL_H / 2, WALL_H); put(along + HW, len / 2, WALL_H / 2, WALL_H); put(along - HW, along + HW, DOOR_TOP + (WALL_H - DOOR_TOP) / 2, WALL_H - DOOR_TOP);
@@ -104,6 +107,14 @@ export function createHomeCompound({ parent, svc, room, items = [], vehicles = [
     } else occluder.update(dt, camPos ?? v0, null, indoor, { enabled: false });
     if (fin) occluder.update(dt, camPos ?? v0, null, fin.partitions, on ? { floor: 0.22, points: spots, minTop: 0.9, slack: 0.3, enabled: true } : { enabled: false }); // a wall between the camera and the person fades, the rest of the house stays
   }
+  // the walls between the camera and the person drop to a low kerb (a dollhouse cutaway), the others stand
+  const cv = new THREE.Vector3(), pv = new THREE.Vector3();
+  function cutAway(dt, px, pz, camPos) {
+    if (!cutWalls.length || !camPos) return;
+    let cx = 0, cz = 0;
+    if (inNow || view === "cutaway") { frame.updateWorldMatrix(true, false); parent.updateWorldMatrix(true, false); frame.worldToLocal(cv.copy(camPos)); frame.worldToLocal(parent.localToWorld(pv.set(px, 0, pz))); const l = Math.hypot(cv.x - pv.x, cv.z - pv.z) || 1; cx = (cv.x - pv.x) / l; cz = (cv.z - pv.z) / l; }
+    for (const w of cutWalls) w.g.scale.y += ((w.nx * cx + w.nz * cz > 0.28 ? 0.16 : 1) - w.g.scale.y) * (1 - Math.exp(-dt * 9));
+  }
   function update(dt, px, pz, camPos = null) { // the front door opens as someone comes close to it, from either side
     const near = Math.min(1, Math.max(0, 1 - (Math.hypot(px - doorAt.x, pz - doorAt.z) / CELL_M - 0.9) / 1.9));
     inNow = interior && site.insideHouse(px, pz);
@@ -114,6 +125,7 @@ export function createHomeCompound({ parent, svc, room, items = [], vehicles = [
     // the front door's sounds: it swings open as you come to it and shuts again once you are clear
     if (near > 0.35 && !doorOpen) { doorOpen = true; onSound?.({ type: "door", kind: "front-open" }); } else if (near < 0.05 && doorOpen) { doorOpen = false; onSound?.({ type: "door", kind: "front-close" }); }
     fadeFurniture(dt, px, pz, camPos);
+    cutAway(dt, px, pz, camPos);
   }
   function dispose() {
     for (const id of bodies) svc.world.removeBody(id);

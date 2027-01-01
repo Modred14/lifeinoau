@@ -29,7 +29,7 @@ import { ITEMS, sizeOf, isOutdoor, canGoOutside, isFixture } from "../lib/furnit
 import { plotFor, lawnBox } from "../lib/plot.js";
 import { buildPlot, GROUND } from "./plot3d.js";
 import { tree } from "./trees.js";
-import { buildHouseShell, entranceOf, HOLE_W } from "./houseShell.js";
+import { buildHouseShell, entranceOf, HOLE_W, DOOR_H } from "./houseShell.js";
 import { createCompoundFleet } from "./compoundFleet.js";
 import { CELL_M } from "./compoundUnits.js";
 import { planEntry, planExit, routeFromTo, walkWorld, safeSpotNear, spotStillValid, WALK_R } from "./compoundWalk.js";
@@ -469,7 +469,7 @@ export function createRoomScene(container, cb = {}) {
       const hole = k === entrance.side ? [entrance.x - HOLE_W / 2, entrance.x + HOLE_W / 2] : null,
         spans = hole ? [[-len / 2, hole[0]], [hole[1], len / 2]].filter(([a, b]) => b - a > 0.02) : [[-len / 2, len / 2]],
         pieces = spans.map(([a, b]) => [b - a, WALL_H, (a + b) / 2, WALL_H / 2]);
-      if (hole) pieces.push([HOLE_W, WALL_H - 2.32, entrance.x, 2.32 + (WALL_H - 2.32) / 2]);
+      if (hole) pieces.push([HOLE_W, WALL_H - DOOR_H - 0.12, entrance.x, DOOR_H + 0.12 + (WALL_H - DOOR_H - 0.12) / 2]);
       for (const [pw, ph, px, py] of pieces) {
         const body = new THREE.Mesh(new THREE.BoxGeometry(pw, ph, 0.24), wallMat);
         body.name = "room-wall-surface";

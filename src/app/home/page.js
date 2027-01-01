@@ -27,6 +27,7 @@ import CustodyCell from "@/components/CustodyCell";
 import { fmtN } from "@/lib/classes";
 import { wakeResult } from "@/lib/sleep";
 import { getPrefs } from "@/lib/prefs";
+import { loadCampusData } from "@/lib3d/campusData.js";
 import "./play.css";
 
 function View({ children }) {
@@ -116,6 +117,11 @@ export default function Play() {
   useEffect(() => {
     load();
   }, [load]);
+  // Fetch the map and its scene code while the game state is still loading, not after it.
+  useEffect(() => {
+    loadCampusData().catch(() => {}); // the world asks again if this failed
+    import("@/components/CampusMap").catch(() => {});
+  }, []);
   // New notifications (from any refresh, including the top bar's) pop up once each.
   useEffect(() => {
     if (view === "game" && st) showNotes(st.notifications);
