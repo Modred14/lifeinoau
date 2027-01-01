@@ -1,0 +1,46 @@
+/* components/buy-sheet.css: the Buy mode catalogue. Phone first (bottom sheet), side panel from 900px. */
+.cat, .cat-open { position: absolute; z-index: 6; color: #1c1b20; font-family: var(--font-head); }
+.cat { left: 0; right: 0; bottom: calc(var(--nav-h) + var(--safe-b) + 12px); height: var(--sheet-h); display: flex; flex-direction: column; gap: 10px; padding: 12px; background: #f2f2f3; border-radius: 26px; box-shadow: 0 -12px 34px -18px rgba(0, 0, 0, 0.55); }
+.cat button { border: 0; box-shadow: none; color: inherit; }
+.cat-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.cat-head h2 { display: none; margin: 0; font-size: 1.5rem; }
+.cat-bal { font-weight: 700; font-size: 0.85rem; }
+.cat-head input { flex: 1; min-width: 0; height: 42px; padding: 0 16px; border: 0; border-radius: 999px; background: #e5e4e8; color: inherit; font-size: 16px; }
+.cat .cat-x { width: 42px; min-height: 42px; padding: 0; border-radius: 50%; background: #e5e4e8; }
+.cat-tabs { display: flex; gap: 6px; flex: none; overflow-x: auto; scrollbar-width: none; }
+.cat .cat-tabs button { flex: none; display: flex; align-items: center; gap: 7px; min-height: 40px; padding: 6px 14px; border-radius: 999px; background: #fff; font-size: 0.85rem; }
+.cat .cat-tabs button[aria-selected="true"] { background: #e2bdfb; font-weight: 700; }
+.cat-tabs i { min-width: 20px; padding: 0 5px; border-radius: 999px; background: #1c1b20; color: #fff; font-style: normal; font-size: 0.72rem; }
+.cat-body { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); align-content: start; gap: 8px; overscroll-behavior: contain; }
+.cat-body p { grid-column: 1 / -1; margin: 0; font-size: 0.82rem; line-height: 1.4; color: #5d5b66; }
+.cat .cat-card { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 5px; min-width: 0; padding: 6px 6px 9px; border-radius: 16px; background: #fff; border: 1px solid #dddce2; text-align: left; }
+.cat .cat-card:hover:not(:disabled) { border-color: #a870d8; }
+.cat .cat-card:disabled { opacity: 1; }
+.cat-card[data-poor="1"] .cat-price { color: #8c8995; }
+.cat-card[data-poor="1"] img { opacity: 0.5; }
+.cat-pic { position: relative; display: block; aspect-ratio: 1; border-radius: 12px; background: #efe1fb; }
+.cat-thumb { position: absolute; inset: 0; display: grid; place-items: center; }
+.cat-thumb img { width: 100%; height: 100%; object-fit: contain; }
+.cat-size, .cat-stars { position: absolute; top: 5px; font-size: 0.7rem; font-weight: 700; }
+.cat-size { left: 5px; padding: 1px 6px; border-radius: 999px; background: #fff; }
+.cat-stars { right: 6px; color: #b07a00; }
+.cat-name { font-size: 0.8rem; font-weight: 600; line-height: 1.25; }
+.cat-price { font-size: 0.9rem; margin-top: auto; }
+.cat-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.cat-tags span { padding: 2px 7px; border-radius: 999px; background: #efe1fb; font-size: 0.68rem; font-weight: 700; }
+.cat-open { left: 50%; transform: translateX(-50%); bottom: calc(var(--nav-h) + var(--safe-b) + 18px); display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 10px 28px; border: 0; border-radius: 14px; background: #e2bdfb; font-size: 1.05rem; font-weight: 700; box-shadow: 4px 4px 0 #6d4a8c; }
+
+@media (max-width: 899px) { .gx[data-mode="buy"] { --sheet-h: min(46dvh, 420px); } .gx[data-mode="buy"][data-sheet="min"] { --sheet-h: 62px; } }
+@media (min-width: 900px) {
+  .gx { --cat-w: clamp(380px, 30vw, 500px); }
+  .gx[data-mode="buy"] { --gx-bottom: calc(var(--nav-h) + var(--safe-b) + 12px); }
+  .gx[data-mode="buy"][data-sheet="full"] .gx-scene { right: calc(var(--cat-w) + 2 * var(--edge)); }
+  .gx[data-mode="buy"][data-sheet="full"] .gx-tr { right: calc(var(--cat-w) + 2 * var(--edge)); }
+  .cat { left: auto; right: var(--edge); top: calc(var(--safe-t) + 86px); height: auto; padding: 18px; display: grid; grid-template-columns: 84px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 12px; }
+  .cat-head { grid-column: 1 / -1; }
+  .cat-head h2 { display: block; flex: 1; }
+  .cat-head input { order: 1; flex: 1 0 100%; }
+  .cat-tabs { flex-direction: column; min-height: 0; overflow-y: auto; }
+  .cat .cat-tabs button { flex-direction: column; gap: 3px; padding: 8px 4px; border-radius: 16px; background: transparent; font-size: 0.74rem; text-align: center; }
+  .cat-body { grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); }
+}

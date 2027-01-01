@@ -38,7 +38,7 @@
 @keyframes gx-pop { from { opacity: 0; transform: translateY(8px) scale(0.9); } }
 
 /* glass */
-.gx-card, .gx-alert, .gx-pill, .gx-do, .bs { background: var(--glass); backdrop-filter: blur(18px) saturate(1.35); -webkit-backdrop-filter: blur(18px) saturate(1.35); border: 1px solid var(--glass-line); box-shadow: var(--lift); }
+.gx-card, .gx-alert, .gx-pill, .gx-do { background: var(--glass); backdrop-filter: blur(18px) saturate(1.35); -webkit-backdrop-filter: blur(18px) saturate(1.35); border: 1px solid var(--glass-line); box-shadow: var(--lift); }
 .gx h2 { font-size: 1rem; margin: 0; }
 .gx p { margin: 0; }
 
@@ -85,35 +85,8 @@
 .gx-act-txt { display: grid; min-width: 0; } .gx-act-txt b { font: 600 0.98rem/1.2 var(--font-head); } .gx-act-txt span { font-size: 0.76rem; color: var(--muted); line-height: 1.3; }
 .gx-act:disabled .gx-act-ico { background: rgba(255, 255, 255, 0.07); color: var(--muted); }
 
-
-/* shop */
-.bs { position: absolute; z-index: 6; left: var(--edge); right: var(--edge); bottom: calc(var(--nav-h) + var(--safe-b) + 20px); border-radius: 28px; padding: 14px 16px 14px; animation: bs-up 460ms var(--ease) both; display: grid; gap: 10px; }
-@keyframes bs-up { from { transform: translateY(40px); opacity: 0; } }
-.bs-head { display: flex; align-items: center; gap: 14px; min-width: 0; }
-.bs-title { display: grid; flex: none; } .bs-title h2 { font-size: 1.2rem; } .bs-bal { font-size: 0.78rem; color: var(--gold-text); font-weight: 600; }
-.bs-tabs { display: flex; gap: 6px; overflow-x: auto; flex: 1; min-width: 0; padding: 2px; scrollbar-width: none; }
-.bs-tabs::-webkit-scrollbar { display: none; }
-.bs-tabs button { flex: none; min-height: 40px; padding: 6px 14px; border-radius: 999px; background: rgba(255, 255, 255, 0.06); border: 1px solid transparent; font-size: 0.9rem; gap: 7px; }
-.bs-tabs button.on { background: var(--btn-bg-on); border-color: var(--btn-line-on); color: var(--text); font-weight: 600; } /* selected tab = the green accent (was a solid white pill) */
-.bs-tabs button i { font-style: normal; background: var(--green); color: #fff; border-radius: 999px; min-width: 20px; padding: 0 6px; font-size: 0.75rem; }
-.bs-hide { min-height: 40px; padding: 6px 14px; border-radius: 999px; background: transparent; flex: none; gap: 6px; font-size: 0.88rem; }
-.bs-row { display: flex; gap: 12px; overflow-x: auto; padding: 4px 2px 8px; scroll-snap-type: x proximity; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.25) transparent; overscroll-behavior-x: contain; }
-.bs-card { flex: none; width: 184px; scroll-snap-align: start; display: grid; gap: 4px; justify-items: stretch; padding: 10px; border-radius: 22px; background: rgba(255, 255, 255, 0.055); border: 1px solid transparent; position: relative; transition: background-color 200ms var(--ease), border-color 200ms var(--ease), transform 200ms var(--ease); align-content: start; }
-.bs-card:hover { background: rgba(255, 255, 255, 0.1); border-color: var(--glass-line); transform: translateY(-3px); }
-.bs-card b { font: 600 0.98rem var(--font-head); }
-.bs-card > b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bs-sub { font-size: 0.76rem; line-height: 1.3; min-height: 2.6em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.bs-thumb { height: 112px; border-radius: 16px; display: grid; place-items: center; background: radial-gradient(circle at 50% 38%, rgba(255, 255, 255, 0.2), rgba(255, 255, 255, 0.04) 70%); color: var(--muted); margin-bottom: 4px; overflow: hidden; }
-.bs-thumb img { width: 112px; height: 112px; object-fit: contain; animation: gx-pop 300ms var(--ease) both; filter: drop-shadow(0 8px 10px rgba(0, 0, 0, 0.3)); }
-.bs-meta { display: flex; gap: 6px; font-size: 0.74rem; color: var(--muted); margin: 2px 0 4px; } .bs-score { display: inline-flex; gap: 3px; align-items: center; color: var(--gold-text); font-weight: 600; } .bs-size { margin-left: auto; }
-.bs-own { position: absolute; z-index: 1; top: 14px; left: 14px; padding: 2px 9px; border-radius: 999px; background: rgba(13, 19, 33, 0.82); font-size: 0.72rem; font-weight: 600; color: var(--green-text); }
-.bs-luxury { position: absolute; z-index: 1; top: 14px; right: 14px; padding: 3px 8px; border-radius: 999px; background: #f1d391; color: #33240a; font-size: 0.68rem; font-weight: 800; letter-spacing: 0.03em; }
-.bs-buy { display: flex; justify-content: space-between; align-items: center; min-height: 42px; border-radius: 14px; padding: 8px 10px; font-size: 0.88rem; }
-.bs-card[data-poor="1"] .bs-buy { background: rgba(255, 255, 255, 0.08); color: var(--muted); }
-.bs-card[data-poor="1"] .bs-thumb img { opacity: 0.6; filter: grayscale(0.5); }
-
 /* big screens: more room, bigger cards */
-@media (min-width: 1500px) { .gx { --sheet-h: 350px; } .bs-card { width: 208px; } .bs-thumb { height: 128px; } .bs-thumb img { width: 128px; height: 128px; } .gx-do { width: 272px; } }
+@media (min-width: 1500px) { .gx { --sheet-h: 350px; } .gx-do { width: 272px; } }
 @media (max-width: 1100px) { .gx-do { width: auto; } .gx-act { grid-template-columns: 46px; padding: 6px; justify-items: center; } .gx-act-txt { display: none; } }
 @media (max-width: 899px) {
   .gx { --gx-bottom: 108px; --sheet-h: 292px; }
@@ -126,7 +99,7 @@
   .gx-do { grid-auto-flow: column; left: auto; } .gx-act { min-height: 50px; } .gx-act-ico { width: 40px; height: 40px; border-radius: 13px; }
   .gx-tl { width: calc(100% - 2 * var(--edge)); } .gx-tr { top: calc(var(--safe-t) + 86px); }
   .gx[data-mode="buy"] .gx-tl { width: auto; }
-  .bs { padding: 12px 12px 10px; border-radius: 24px; } .bs-title { display: none; } .bs-card { width: 160px; } .bs-thumb { height: 96px; } .bs-thumb img { width: 96px; height: 96px; }
+  
   .gx[data-mode="buy"] { --sheet-h: 306px; } .gx[data-mode="buy"][data-sheet="min"] { --sheet-h: 62px; }
 }
 
@@ -140,9 +113,9 @@
 @media (max-height: 840px) and (min-width: 561px) {
   .gx { --sheet-h: 268px; }
   .gx[data-mode="buy"][data-sheet="min"] { --sheet-h: 62px; }
-  .bs { padding: 10px 14px 10px; gap: 6px; border-radius: 24px; } .bs-sub { display: none; }
-  .bs-card { width: 168px; padding: 8px; } .bs-thumb { height: 84px; } .bs-thumb img { width: 84px; height: 84px; }
-  .bs-buy { min-height: 38px; } .bs-own { top: 12px; left: 12px; }
+  
+  
+  
 }
 /* the room is the menu: what tapping the bed or the phone offers, and the sleeping panel */
 .gx-use, .gx-sleep { position: absolute; z-index: 6; left: var(--edge); right: var(--edge); bottom: calc(var(--nav-h) + var(--safe-b) + 22px); max-width: 380px; margin: 0 auto; display: grid; gap: 8px; padding: 16px 18px; border-radius: 22px; background: var(--glass); backdrop-filter: blur(18px) saturate(1.35); -webkit-backdrop-filter: blur(18px) saturate(1.35); border: 1px solid rgba(255, 255, 255, 0.12); box-shadow: 0 18px 50px rgba(0, 0, 0, 0.35); animation: gx-in 260ms var(--ease) both; }

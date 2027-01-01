@@ -1,168 +1,108 @@
-"use client";{/* <b className="num">{fmtN(d.price)}</b> */}
+"use client";
 // components/BuySheet.js
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "./Icon";
 import { CATEGORIES, ITEMS, ITEM_KEYS, inShop } from "@/lib/furniture.js";
 import { fmtN } from "@/lib/classes.js";
+import { getThumb, peekThumb } from "@/lib/thumbCache.js";
+import "./buy-sheet.css";
 
-/** Picture of a piece of furniture, rendered once by the 3D engine. Shows a soft placeholder until it is ready. */
+/** Picture of a piece of furniture: made only when its card comes near the screen, then saved on the device. */
 function Thumb({ k }) {
-  const [src, setSrc] = useState(null);
+  const [src, setSrc] = useState(() => peekThumb(k));
+  const box = useRef(null);
   useEffect(() => {
     let on = true;
-    (async () => {
-      try {
-        const { thumbnail } = await import("../lib3d/thumbs.js");
-        await new Promise((r) => setTimeout(r, 0));
-        if (on) setSrc(thumbnail(k));
-      } catch {
-        /* no WebGL: the card still works without a picture */
-      }
-    })();
-    return () => {
-      on = false;
-    };
+    const load = () => getThumb(k).then((s) => on && setSrc(s)).catch(() => { /* no WebGL: the card works without a picture */ });
+    const io = new IntersectionObserver(([e]) => { if (e.isIntersecting) { io.disconnect(); load(); } }, { rootMargin: "200px" });
+    io.observe(box.current);
+    return () => { on = false; io.disconnect(); };
   }, [k]);
   return (
-    <span className="bs-thumb" data-ready={src ? "1" : "0"}>
-      {src ? (
-        <img src={src} alt="" width={120} height={120} draggable={false} />
-      ) : (
-        <Icon name="cube" size={30} />
-      )}
+    <span ref={box} className="cat-thumb">
+      {src ? <img src={src} alt="" draggable={false} /> : <Icon name="cube" size={30} />}
     </span>
   );
 }
 
-/** The catalogue that slides up in Buy mode: categories, then cards you can buy, and your storage (things you own that are not in the room). */
-export default function BuySheet({
-  items,
-  balanceKobo,
-  busy,
-  onBuy,
-  onPlace,
-  collapsed,
-  onToggle,
-}) {
-  const stored = items.filter((i) => !i.placed),
-    [cat, setCat] = useState("living"),
-    owned = useMemo(() => {
-      const m = {};
-      for (const i of items) m[i.key] = (m[i.key] ?? 0) + 1;
-      return m;
-    }, [items]);
-  const tab = cat === "storage" && !stored.length ? "living" : cat;
-  const bal = BigInt(balanceKobo ?? "0") / 100n,
-    list =
-      tab === "storage"
-        ? []
-        : ITEM_KEYS.filter((k) => inShop(k) && (ITEMS[k].shop === tab || (tab === "luxury" && ITEMS[k].luxury))).sort(
-            (a, b) => ITEMS[a].price - ITEMS[b].price,
-          );
+const stars = (score) => "★".repeat(score >= 10 ? 3 : score >= 5 ? 2 : 1);
+const OWNED = "__stored"; // not "storage": that is also the id of a shop category
+
+/** The Buy mode catalogue: a side panel on wide screens, a bottom sheet on phones. */
+export default function BuySheet({ items, balanceKobo, busy, onBuy, onPlace, collapsed, onToggle }) {
+  const stored = items.filter((i) => !i.placed);
+  const [cat, setCat] = useState("all");
+  const [q, setQ] = useState("");
+  const owned = useMemo(() => {
+    const m = {};
+    for (const i of items) m[i.key] = (m[i.key] ?? 0) + 1;
+    return m;
+  }, [items]);
+
+  if (collapsed)
+    return (
+      <button type="button" className="cat-open" onClick={onToggle}>
+        <Icon name="bag" size={20} /> Catalogue
+      </button>
+    );
+
+  const tab = cat === OWNED && !stored.length ? "all" : cat;
+  const bal = BigInt(balanceKobo ?? "0") / 100n;
+  const term = q.trim().toLowerCase();
+  const match = (k) => !term || `${ITEMS[k].name} ${ITEMS[k].blurb}`.toLowerCase().includes(term);
+  // searching looks through the whole shop (or all of storage), not only the open category
+  const list = tab === OWNED ? [] : ITEM_KEYS.filter((k) => inShop(k) && match(k) && (term || tab === "all" || ITEMS[k].shop === tab || (tab === "luxury" && ITEMS[k].luxury))).sort((a, b) => ITEMS[a].price - ITEMS[b].price);
+  const mine = tab === OWNED ? stored.filter((i) => match(i.key)) : [];
+  const tabs = [...(stored.length ? [{ id: OWNED, name: "Storage", icon: "box", n: stored.length }] : []), { id: "all", name: "All", icon: "cube" }, ...CATEGORIES];
+
+  const card = (key, id, k, price, label, disabled, onClick) => {
+    const d = ITEMS[k];
+    return (
+      <button key={key} type="button" className="cat-card" data-poor={!id && disabled && !busy ? "1" : "0"} disabled={disabled} aria-label={label} onClick={onClick}>
+        <span className="cat-pic">
+          <Thumb k={k} />
+          <span className="cat-size">{d.w}×{d.d}</span>
+          <span className="cat-stars" aria-hidden="true">{stars(d.score)}</span>
+        </span>
+        <b className="cat-name">{d.name}</b>
+        <b className="cat-price">{price}</b>
+        <span className="cat-tags">
+          <span>+{d.score} score</span>
+          {!id && owned[k] > 0 && <span>Owned {owned[k]}</span>}
+        </span>
+      </button>
+    );
+  };
+
   return (
-    <section
-      className="bs"
-      data-collapsed={collapsed ? "1" : "0"}
-      aria-label="Furniture shop"
-    >
-      <header className="bs-head">
-        <div className="bs-title">
-          <h2>Catalogue</h2>
-          <span className="bs-bal num">Wallet {fmtN(bal)}</span>
-        </div>
-        <div className="bs-tabs" role="tablist" aria-label="Categories">
-          {stored.length > 0 && (
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === "storage"}
-              className={tab === "storage" ? "on" : ""}
-              onClick={() => setCat("storage")}
-            >
-              <Icon name="box" size={18} />
-              Storage <i>{stored.length}</i>
-            </button>
-          )}
-          {CATEGORIES.map((c) => (
-            <button
-              key={c.id}
-              type="button"
-              role="tab"
-              aria-selected={tab === c.id}
-              className={tab === c.id ? "on" : ""}
-              onClick={() => setCat(c.id)}
-            >
-              <Icon name={c.icon} size={18} />
-              {c.name}
-            </button>
-          ))}
-        </div>
-        <button
-          type="button"
-          className="bs-hide"
-          onClick={onToggle}
-          aria-expanded={!collapsed}
-        >
-          <Icon name={collapsed ? "up" : "down"} size={18} />
-          {collapsed ? "Show" : "Hide"}
+    <section className="cat" aria-label="Furniture catalogue">
+      <header className="cat-head">
+        <h2>Catalogue</h2>
+        <span className="cat-bal num">{fmtN(bal)}</span>
+        <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search chairs, beds, fans…" aria-label="Search the catalogue" />
+        <button type="button" className="cat-x" onClick={onToggle} aria-label="Close the catalogue">
+          <Icon name="close" size={18} />
         </button>
       </header>
-      {!collapsed && (
-        <div className="bs-row" role="tabpanel">
-          {tab === "storage" &&
-            stored.map((it) => (
-              <article key={it.id} className="bs-card">
-                <Thumb k={it.key} />
-                <b>{ITEMS[it.key].name}</b>
-                <span className="mut bs-sub">
-                  In storage. Putting it back is free.
-                </span>
-                <button
-                  type="button"
-                  className="go"
-                  disabled={busy}
-                  onClick={() => onPlace(it.id)}
-                >
-                  Place in room
-                </button>
-              </article>
-            ))}
-          {list.map((k) => {
-            const d = ITEMS[k],
-              can = bal >= BigInt(d.price),
-              need = BigInt(d.price) - bal;
-            return (
-              <article key={k} className="bs-card" data-poor={can ? "0" : "1"}>
-                {owned[k] > 0 && (
-                  <span className="bs-own">Owned {owned[k]}</span>
-                )}
-                {d.luxury && <span className="bs-luxury">Luxury</span>}
-                <Thumb k={k} />
-                <b>{d.name}</b>
-                <span className="mut bs-sub">{d.blurb}</span>
-                <div className="bs-meta">
-                  <span className="bs-score" title="Adds to your room score">
-                    <Icon name="sparkle" size={14} />+{d.score}
-                  </span>
-                  <span className="bs-size">
-                    {d.w}×{d.d}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  className="go bs-buy"
-                  disabled={busy || !can}
-                  aria-label={can ? `Buy ${d.name} for ${fmtN(d.price)}` : `${d.name}, ${fmtN(d.price)}. You need ${fmtN(need)} more to buy it`}
-                  onClick={() => onBuy(k)}
-                >
-                  <span>Buy</span><b className="num">{fmtN(d.price)}</b>
-                </button>
-              </article>
-            );
-          })}
-        </div>
-      )}
+      <div className="cat-tabs" role="tablist" aria-label="Categories">
+        {tabs.map((c) => (
+          <button key={c.id} type="button" role="tab" aria-selected={tab === c.id} onClick={() => { setCat(c.id); setQ(""); }}>
+            <Icon name={c.icon} size={20} />
+            <span>{c.name}</span>
+            {c.n ? <i>{c.n}</i> : null}
+          </button>
+        ))}
+      </div>
+      <div className="cat-body" role="tabpanel" key={tab}>
+        {tab === OWNED && <p>Things you own that aren’t placed. Putting them back is free.</p>}
+        {!list.length && !mine.length && <p>Nothing matches “{q}”. Try another word.</p>}
+        {mine.map((it) => card(it.id, true, it.key, "Free", `Place ${ITEMS[it.key].name} from storage`, busy, () => onPlace(it.id)))}
+        {list.map((k) => {
+          const d = ITEMS[k], can = bal >= BigInt(d.price);
+          return card(k, false, k, fmtN(d.price), can ? `Buy ${d.name} for ${fmtN(d.price)}` : `${d.name}, ${fmtN(d.price)}. You need ${fmtN(BigInt(d.price) - bal)} more`, busy || !can, () => onBuy(k));
+        })}
+      </div>
     </section>
   );
 }

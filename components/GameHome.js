@@ -200,6 +200,14 @@ export default function GameHome({
     }, 20_000);
     return () => clearInterval(t);
   }, [driving]);
+  // Fetch the Buy page's code while the browser is idle, so sw.js saves it and Buy mode opens without a wait.
+  useEffect(() => {
+    if (navigator.connection?.saveData) return;
+    const t = setTimeout(() => {
+      for (const load of [() => import("./RoomStage"), () => import("../lib3d/room.js"), () => import("../lib3d/thumbs.js")]) load().catch(() => {});
+    }, 4000);
+    return () => clearTimeout(t);
+  }, []);
   useEffect(() => () => setPlayMode("home"), []); // leaving the screen always leaves Buy mode
   useEffect(() => {
     if (!buying) setSelected(null);
