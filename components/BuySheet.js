@@ -57,19 +57,22 @@ export default function BuySheet({ items, balanceKobo, busy, onBuy, onPlace, col
   const tabs = [...(stored.length ? [{ id: OWNED, name: "Storage", icon: "box", n: stored.length }] : []), { id: "all", name: "All", icon: "cube" }, ...CATEGORIES];
 
   const card = (key, id, k, price, label, disabled, onClick) => {
-    const d = ITEMS[k];
+    const d = ITEMS[k], short = !id && bal < BigInt(d.price);
     return (
-      <button key={key} type="button" className="cat-card" data-poor={!id && disabled && !busy ? "1" : "0"} disabled={disabled} aria-label={label} onClick={onClick}>
+      <button key={key} type="button" className="cat-card" data-poor={short ? "1" : "0"} data-lux={d.luxury ? "1" : "0"} disabled={disabled} aria-label={label} onClick={onClick}>
         <span className="cat-pic">
           <Thumb k={k} />
-          <span className="cat-size">{d.w}×{d.d}</span>
-          <span className="cat-stars" aria-hidden="true">{stars(d.score)}</span>
+          {d.luxury && <span className="cat-lux">Luxury</span>}
+          {!id && owned[k] > 0 && <span className="cat-own">Owned {owned[k]}</span>}
         </span>
         <b className="cat-name">{d.name}</b>
-        <b className="cat-price">{price}</b>
-        <span className="cat-tags">
-          <span>+{d.score} score</span>
-          {!id && owned[k] > 0 && <span>Owned {owned[k]}</span>}
+        <span className="cat-meta">
+          <span>{d.w}×{d.d} tiles, +{d.score} score</span>
+          <span className="cat-stars" aria-hidden="true">{stars(d.score)}</span>
+        </span>
+        <span className="cat-foot">
+          <b className="cat-price">{price}</b>
+          <span className="cat-act">{id ? "Place" : short ? "Can’t afford" : "Buy"}</span>
         </span>
       </button>
     );
@@ -80,12 +83,15 @@ export default function BuySheet({ items, balanceKobo, busy, onBuy, onPlace, col
       <header className="cat-head">
         <h2>Catalogue</h2>
         <span className="cat-bal num">{fmtN(bal)}</span>
-        <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search chairs, beds, fans…" aria-label="Search the catalogue" />
+        <label className="cat-search">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-4-4" /></svg>
+          <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search chairs, beds, fans…" aria-label="Search the catalogue" />
+        </label>
         <button type="button" className="cat-x" onClick={onToggle} aria-label="Close the catalogue">
           <Icon name="close" size={18} />
         </button>
       </header>
-      <div className="cat-tabs" role="tablist" aria-label="Categories">
+      <div className="cat-tabs" role="tablist" aria-label="Categories" onWheel={(e) => { e.currentTarget.scrollLeft += e.deltaY; }}>
         {tabs.map((c) => (
           <button key={c.id} type="button" role="tab" aria-selected={tab === c.id} onClick={() => { setCat(c.id); setQ(""); }}>
             <Icon name={c.icon} size={20} />
