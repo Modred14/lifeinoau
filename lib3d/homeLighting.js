@@ -15,5 +15,5 @@ export const indoorExposure = (mix, night) => 1 - (1 - clamp(mix)) * (0.22 - 0.0
 /** The /home view: strengths for a night level 0 (day) .. 1 (night). */
 export function homeRig(night) {
   const n = clamp(night), l = (a, b) => a + (b - a) * n;
-  return { hemi: l(0.85, 0.55), sun: l(1.8, 0.2), fill: l(0.35, 0.12), lamp: l(0.15, 1), exposure: l(0.95, 1), window: l(0.7, 0.04) };
+  return { hemi: l(0.7, 0.5), sun: l(1.8, 0.2), fill: l(0.35, 0.12), lamp: l(0.15, 1), exposure: l(0.95, 1), window: l(0.7, 0.04), env: l(0.22, 0.07) };
 }

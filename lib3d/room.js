@@ -14,6 +14,8 @@
 import * as THREE from "three";
 import { createStage } from "./stage.js";
 import { homeRig } from "./homeLighting.js";
+import { windowLight, personShadow } from "./homeGlow.js";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { skyAt, minuteAt, overrideMinute } from "./daylight.js";
 import { serverTime } from "../lib/serverClock.js";
 import { createAvatar } from "./avatar/loadAvatar.js";
@@ -322,6 +324,7 @@ export function createRoomScene(container, cb = {}) {
   sun.shadow.mapSize.set(2048, 2048);
   sun.shadow.bias = -0.0004;
   sun.shadow.normalBias = 0.04;
+  sun.shadow.radius = 4; // softer shadow edges
   scene.add(sun, sun.target);
   const fill = new THREE.DirectionalLight(0x9db6ff, 0.55);
   fill.position.set(-6, 5, -4);
@@ -333,11 +336,22 @@ export function createRoomScene(container, cb = {}) {
   // follow the game clock: daylight through the day, warm lamps and dim windows at night
   const windowGlass = new Set();
   let lampBase = 14, lastMinute = -1;
+  let sunIn = null, envMap = null;
+  const feet = personShadow(THREE);
+  scene.add(feet);
+  try { // soft reflections, so glass and metal differ from paint
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    envMap = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
+    scene.environment = envMap;
+  } catch { /* no reflections: the lights alone still work */ }
   function lightByClock() {
     const minute = Math.floor(overrideMinute() ?? minuteAt(serverTime()));
     if (minute === lastMinute) return;
     lastMinute = minute;
-    const r = homeRig(skyAt(minute).night);
+    const night = skyAt(minute).night, r = homeRig(night);
+    scene.environmentIntensity = r.env;
+    sunIn?.set(night);
     hemi.intensity = r.hemi; sun.intensity = r.sun; fill.intensity = r.fill; lamp.intensity = lampBase * r.lamp;
     renderer.toneMappingExposure = r.exposure;
     for (const m of windowGlass) m.emissiveIntensity = r.window;
@@ -577,6 +591,7 @@ export function createRoomScene(container, cb = {}) {
     lamp.distance = Math.max(12, span * 0.95);
     lampBase = 14 * Math.max(1, Math.sqrt((W * D) / 48));
     lastMinute = -1; // relight the rebuilt room
+    sunIn?.dispose(); sunIn = windowLight(THREE, room); world.add(sunIn.group);
     itemsRoot.position.set(0, 0, 0);
     const shape = `${W}x${D}:${room.layout ?? ""}`;
     if (shape !== builtShape) { // a different home: the character walks in again
@@ -1478,6 +1493,8 @@ export function createRoomScene(container, cb = {}) {
       avRoot.position.set(me.x, groundY(me.x, me.z) + (pose ? 0.03 + ((act.geom.seat.y - 0.55) * pose.seat) / CELL_M : 0), me.z);
       avRoot.rotation.y = me.yaw;
       applySleepPose();
+      feet.visible = avRoot.visible && !me.sleep && !pose;
+      feet.position.set(me.x, groundY(me.x, me.z) + 0.045, me.z);
       const stepping = moving || (!!pose && (act.speed ?? 0) > 0.15), want = pose?.seated && av.has("sit") ? "sit" : stepping && av.has("walk") ? "walk" : "idle";
       // busy = walking, a finger/mouse held down, dragging furniture, or shopping/arranging; any of these stops the countdown and a running emote
       idleEmote.update(dt, moving || !!down || !!drag || mode !== "home" || selectedId != null || !!me.sleep || !!act);
@@ -1596,6 +1613,7 @@ export function createRoomScene(container, cb = {}) {
       av?.dispose();
       dispose(world);
       dispose(itemsRoot);
+      sunIn?.dispose(); envMap?.dispose(); feet.material.map?.dispose();
       stage.dispose();
     },
   };

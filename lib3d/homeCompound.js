@@ -9,6 +9,7 @@ import { buildHouseShell, WALL_T, entranceOf, HOLE_W, DOOR_H } from "./houseShel
 import { buildFurniture } from "./furnitureModels.js";
 import { nightLevel } from "./daylight.js";
 import { indoorExposure } from "./homeLighting.js";
+import { windowLight, personShadow } from "./homeGlow.js";
 import { indoorFillIntensity } from "../lib/homeCamera.js";
 import { createOccluder } from "./occlusion.js";
 import { buildInterior } from "./interiorBuild.js";
@@ -86,6 +87,8 @@ export function createHomeCompound({ parent, svc, room, items = [], vehicles = [
       if (!/rug|carpet|mat|paint|mirror|curtain|poster|frame/i.test(it.key)) contact(g.position.x, g.position.z, w, d, interiorG);
     }
   }
+  let sunIn = null, feet = null; // painted sunlight under the windows, and the shadow at the person's feet
+  if (interior) { sunIn = windowLight(THREE, room); frame.add(sunIn.group); feet = personShadow(THREE); feet.visible = false; frame.add(feet); }
   // the warm indoor fill: ONE light made with the compound (a light is never added or removed while playing, that recompiles every material); only its strength changes, 0 outside
   let fill = null; if (interior) { fill = new THREE.HemisphereLight(0xffe6c4, 0x8a6a4c, 0); fill.name = "home-indoor-fill"; frame.add(fill); }
   const floor = new THREE.Mesh(new THREE.BoxGeometry(W + 0.3, 0.34, D + 0.3), mat("#bdb6a6", { roughness: 1 })); floor.position.y = -0.17; frame.add(floor);
@@ -138,6 +141,7 @@ export function createHomeCompound({ parent, svc, room, items = [], vehicles = [
     const want = !interior ? 1 : view === "cutaway" ? 0 : inNow ? 0 : 1; mix += (want - mix) * (1 - Math.exp(-dt * 6));
     shell.update(dt, { mix: Math.abs(want - mix) < 0.01 ? want : mix, near });
     exposureK = interior ? indoorExposure(mix, nightLevel()) : 1;
+    if (sunIn) { sunIn.set(nightLevel()); feet.visible = inNow; if (inNow) { const [fx, fz] = site.toCell(px, pz); feet.position.set(fx - W / 2, 0.045, fz - D / 2); } }
     if (fill) fill.intensity = indoorFillIntensity(mix, nightLevel());
     if (fin) { const [cx, cz] = site.toCell(px, pz); fin.update(dt, { cx, cz, night: nightLevel(), mix }); fin.setCeiling(view !== "cutaway"); }
     // the front door's sounds: it swings open as you come to it and shuts again once you are clear
@@ -150,7 +154,7 @@ export function createHomeCompound({ parent, svc, room, items = [], vehicles = [
     removeSiteCollision(svc.world);
     restoreDecor?.(); parent.remove(root); for (const c of cars) { parent.remove(c.root); c.dispose?.(); }
     plot.group.traverse((o) => { if (!o.geometry?.userData?.shared) o.geometry?.dispose?.(); }); plot.release?.(); shell.dispose(); fin?.dispose();
-    frame.traverse((o) => { if (o.parent && (outdoor.includes(o) || indoor.includes(o))) o.traverse((q) => { q.geometry?.dispose?.(); }); }); for (const m of mats) m.dispose(); blob?.map.dispose(); blob?.geometry.dispose();
+    frame.traverse((o) => { if (o.parent && (outdoor.includes(o) || indoor.includes(o))) o.traverse((q) => { q.geometry?.dispose?.(); }); }); for (const m of mats) m.dispose(); blob?.map.dispose(); blob?.geometry.dispose(); sunIn?.dispose(); if (feet) { feet.geometry.dispose(); feet.material.map?.dispose(); feet.material.dispose(); }
   }
   /** The piece of furniture under a ray (a THREE.Raycaster already aimed), or null: { item, point }. Only things indoors can be picked. */
   const pick = (ray) => { if (!indoor.length) return null; const hit = ray.intersectObjects(indoor, true)[0]; if (!hit) return null; let o = hit.object; while (o && !o.userData.item) o = o.parent; return o ? { item: o.userData.item, point: hit.point } : null; };
