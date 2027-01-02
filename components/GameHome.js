@@ -241,7 +241,7 @@ export default function GameHome({
     items: v.items.map((i) => (String(i.id) === String(id) ? { ...i, ...change } : i)),
   });
 
-  const buy = async (key) => {
+  const buy = async (key, chosen = null) => {
     const d = ITEMS[key],
       price = priceKobo(key);
     if (ownedCount(items) >= MAX_ITEMS)
@@ -249,7 +249,7 @@ export default function GameHome({
     if (!canAfford(price)) return toast.error("You cannot afford that.");
     const requestId = crypto.randomUUID(),
       tmp = "tmp-" + requestId,
-      spot = rd?.room ? autoPlace(rd.room, items, key) : null; // same function the server uses, so it lands where the server will put it
+      spot = chosen ?? (rd?.room ? autoPlace(rd.room, items, key) : null); // same function the server uses, so it lands where the server will put it
     const msg = spot
       ? `${d.name} is in your room.`
       : `${d.name} bought. Your room is full, so it is in storage.`;
@@ -278,6 +278,8 @@ export default function GameHome({
     if (r.boughtId) {
       ids.current.set(tmp, String(r.boughtId));
       setSelected((s) => (s === tmp ? String(r.boughtId) : s));
+      // the server puts a purchase in a free spot of its own: move it to the one the player chose
+      if (chosen) await send(() => ({ action: "place", id: String(r.boughtId), x: chosen.x, z: chosen.z, rot: chosen.rot }), { room: patchItem(tmp, { placed: true, ...chosen }) });
     }
   };
   const place = async (id) => {
@@ -346,12 +348,57 @@ export default function GameHome({
   const onMove = useCallback(
     (id, p) => {
       playSound("place"); // the piece lands where you dropped it
+      const was = itemsRef.current.find((i) => String(i.id) === String(id));
+      if (was?.placed) { hist.current.past.push({ id, from: { x: was.x, z: was.z, rot: was.rot }, to: p }); hist.current.future = []; setSteps((n) => n + 1); }
       send(() => ({ action: "place", id: real(id), x: p.x, z: p.z, rot: p.rot }), {
         room: patchItem(id, { placed: true, x: p.x, z: p.z, rot: p.rot }),
       });
     },
     [send], // eslint-disable-line react-hooks/exhaustive-deps
   );
+
+  // ----- undo / redo of moves and turns (never of money) -----
+  const itemsRef = useRef(items); itemsRef.current = items;
+  const hist = useRef({ past: [], future: [] }), [, setSteps] = useState(0);
+  const step = (from, to, key) => {
+    let h;
+    while ((h = hist.current[from].pop()) && !items.some((i) => String(i.id) === String(h.id) && i.placed)); // skip pieces since sold or stored
+    if (h) { hist.current[to].push(h); const p = h[key]; send(() => ({ action: "place", id: real(h.id), ...p }), { room: patchItem(h.id, p) }); }
+    setSteps((n) => n + 1);
+  };
+
+  // ----- placement mode: nothing is charged until the player confirms -----
+  const [placing, setPlacing] = useState(null), confirming = useRef(false);
+  const endPlacing = () => { api.current?.cancelGhost?.(); setPlacing(null); setCollapsed(false); };
+  const startPlacing = async (key, id = null) => {
+    const rest = items.filter((i) => String(i.id) !== String(id)),
+      spot = rd?.room ? autoPlace(rd.room, rest, key) ?? (canGoOutside(key) ? autoPlace(rd.room, rest, key, null, { outdoors: true }) : null) : null;
+    if (!spot || !api.current?.startGhost) { // no free spot or no 3D view: as before, but ask before spending
+      if (id != null) return place(id);
+      if (await confirmAction({ title: `Buy ${ITEMS[key].name}?`, message: `It costs ${fmtN(priceKobo(key) / 100n)} and may go to storage.`, confirmLabel: "Buy" })) buy(key);
+      return;
+    }
+    setSelected(null); confirming.current = false;
+    api.current.startGhost(key, spot); setPlacing({ key, id });
+    if (window.matchMedia("(max-width: 899px)").matches) setCollapsed(true);
+  };
+  const confirmPlacing = () => {
+    if (!placing || confirming.current) return; // one press, one purchase
+    const p = api.current?.ghostSpot?.();
+    if (!p) return toast.error("It cannot stand there. Move it to a green spot.");
+    confirming.current = true;
+    const { key, id } = placing;
+    endPlacing();
+    if (id == null) buy(key, p);
+    else { playSound("place"); send(() => ({ action: "place", id: real(id), ...p }), { room: patchItem(id, { placed: true, ...p }) }); }
+  };
+  useEffect(() => {
+    if (!placing) return;
+    const key = (e) => { if (e.key === "Escape") endPlacing(); else if (e.key.toLowerCase() === "r" && e.target.tagName !== "INPUT") api.current?.rotateGhost(); };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [placing]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!buying) { setPlacing(null); hist.current = { past: [], future: [] }; } }, [buying]);
 
   const movable = sel && !isFixture(sel.key),
     carryable = sel && movable && sel.placed && rd?.room && canGoOutside(sel.key) && !isOutdoor(sel.key);
@@ -522,11 +569,29 @@ export default function GameHome({
       )}
 
       {/* top right: look around */}
+      {buying && placing && (
+        <div className="bm-place" role="group" aria-label={`Placing ${ITEMS[placing.key].name}`}>
+          <span><b>{ITEMS[placing.key].name}</b>Tap or drag to move</span>
+          <button type="button" onClick={() => api.current?.rotateGhost()} title="Turn (R)">Turn</button>
+          <button type="button" onClick={endPlacing} title="Cancel (Esc)">Cancel</button>
+          <button type="button" className="go" onClick={confirmPlacing}>{placing.id == null ? `Buy for ${fmtN(priceKobo(placing.key) / 100n)}` : "Place"}</button>
+        </div>
+      )}
       <div className="gx-tr">
+        {buying && <>
+          {[["Undo", "undo", () => step("past", "future", "from"), !hist.current.past.length],
+            ["Redo", "undo", () => step("future", "past", "to"), !hist.current.future.length],
+            ["Zoom in", "plus", () => api.current?.zoomBy(0.82)],
+            ["Zoom out", "minus", () => api.current?.zoomBy(1.22)],
+            ["Reset camera", "reset", () => api.current?.resetView()]].map(([label, icon, run, off]) => (
+            <button key={label} type="button" className="gx-round" data-redo={label === "Redo" ? "1" : undefined} aria-label={label} title={label} disabled={off} onClick={run}><Icon name={icon} size={20} /></button>
+          ))}
+        </>}
         <><button
           type="button"
           className="gx-round"
-          aria-label="Turn the room left"
+          aria-label="Turn the view left"
+          title="Turn the view left"
           onClick={() => api.current?.rotateView(-1)}
         >
           <Icon name="rotateLeft" size={20} />
@@ -534,7 +599,8 @@ export default function GameHome({
         <button
           type="button"
           className="gx-round"
-          aria-label="Turn the room right"
+          aria-label="Turn the view right"
+          title="Turn the view right"
           onClick={() => api.current?.rotateView(1)}
         >
           <Icon name="rotateRight" size={20} />
@@ -604,8 +670,8 @@ export default function GameHome({
           items={items}
           balanceKobo={rd?.balanceKobo ?? st.balanceKobo}
           busy={busy || !roomReady}
-          onBuy={buy}
-          onPlace={place}
+          onBuy={(k) => startPlacing(k)}
+          onPlace={(id) => { const it = items.find((i) => String(i.id) === String(id)); if (it) startPlacing(it.key, id); }}
           collapsed={collapsed}
           onToggle={() => setCollapsed((v) => !v)}
         />

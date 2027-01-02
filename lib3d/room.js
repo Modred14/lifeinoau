@@ -775,6 +775,7 @@ export function createRoomScene(container, cb = {}) {
     if (!silent) cb.onSelect?.(id);
   }
   function updateMarker(override) {
+    if (ghost) return;
     const it = items.get(selectedId);
     if (!it || mode !== "buy") {
       marker.visible = false;
@@ -791,6 +792,44 @@ export function createRoomScene(container, cb = {}) {
     markerEdge.material.color.set(col);
     markerFill.scale.set(1, 1, 1);
   }
+  // ----- placement preview: a piece that is not bought or placed yet. The marker is green where it may stand, red where it may not. -----
+  let ghost = null;
+  function ghostSet(x, z, rot = ghost.rot) {
+    const { key } = ghost, [w, dd] = sizeOf(key, rot), inHouse = x + w / 2 > 0 && x + w / 2 < W && z + dd / 2 > 0 && z + dd / 2 < D;
+    const box = isOutdoor(key) || (canGoOutside(key) && !inHouse) ? lawnBox(room) : { x0: 0, z0: 0, x1: W, z1: D };
+    x = Math.min(box.x1 - w, Math.max(box.x0, Math.round(x))); z = Math.min(box.z1 - dd, Math.max(box.z0, Math.round(z)));
+    Object.assign(ghost, { x, z, rot, ok: !placementIssue(room, placedList(), key, x, z, rot, "ghost") });
+    const d = { key, x, z, rot }, t = targetOf(d), y = isOutside(room, d) ? LAWN_Y : 0;
+    ghost.group.position.set(t.x, y + 0.18, t.z); ghost.group.rotation.y = t.yaw;
+    marker.visible = true; marker.scale.set(w, 1, dd); marker.position.set(t.x, y ? GROUND : 0, t.z);
+    for (const m of [markerFill, markerEdge]) m.material.color.set(ghost.ok ? "#3fd08a" : "#ff6b6b");
+  }
+  function ghostAt() { // the pointer last given to aim()
+    let f = hitFloor(floorPlane);
+    if (isOutdoor(ghost.key) || (canGoOutside(ghost.key) && !(f && Math.abs(f.x) < W / 2 && Math.abs(f.z) < D / 2))) f = hitFloor(yardPlane);
+    if (!f) return;
+    const [w, dd] = sizeOf(ghost.key, ghost.rot);
+    ghostSet(f.x + W / 2 - w / 2, f.z + D / 2 - dd / 2);
+  }
+  function cancelGhost() {
+    if (!ghost) return;
+    scene.remove(ghost.group); ghost.group.traverse((o) => { o.geometry?.dispose?.(); for (const m of [].concat(o.material ?? [])) m.dispose?.(); });
+    ghost = null; marker.visible = false;
+  }
+  function startGhost(key, spot) {
+    cancelGhost(); if (!room) return;
+    select(null);
+    ghost = { key, group: buildFurniture(key), rot: spot.rot ?? 0 }; scene.add(ghost.group);
+    ghostSet(spot.x, spot.z);
+    setView(isOutside(room, { key, ...spot }) ? "yard" : "house");
+  }
+  function zoomBy(f) {
+    const off = camera.position.clone().sub(controls.target);
+    off.setLength(THREE.MathUtils.clamp(off.length() * f, controls.minDistance, controls.maxDistance));
+    camera.position.copy(controls.target).add(off); userZoomed = true; controls.update();
+  }
+  function resetView() { autoYard = false; view = "house"; userZoomed = false; fit(true); }
+
   function rotateSelected() {
     const it = items.get(selectedId);
     if (!it || isFixture(it.data.key)) return false;
@@ -1175,6 +1214,12 @@ export function createRoomScene(container, cb = {}) {
     (e) => {
       if (e.button !== 0 || !room || fleet.isDriving()) return; // at the wheel the picture is not touched: no furniture drag, no tap, nothing that could give the camera back to the orbit controls
       aim(e);
+      if (ghost) { // placing: drag the preview to move it, tap to jump it there; dragging elsewhere still turns the view
+        const grab = ray.intersectObject(ghost.group, true).length > 0;
+        down = { x: e.clientX, y: e.clientY, moved: false, ghost: true, grab };
+        if (grab) controls.enabled = false;
+        return;
+      }
       const id = hitItem(),
         outdoorHit = id && items.get(id)?.out,
         f = hitFloor(outdoorHit ? yardPlane : floorPlane);
@@ -1211,6 +1256,7 @@ export function createRoomScene(container, cb = {}) {
     }
     if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6)
       down.moved = true;
+    if (down.ghost) { if (down.grab && down.moved && ghost) { aim(e); ghostAt(); } return; }
     if (!drag || !down.moved) return;
     drag.active = true;
     el.style.cursor = "grabbing";
@@ -1251,6 +1297,7 @@ export function createRoomScene(container, cb = {}) {
     drag = null;
     if (!fleet.isDriving()) controls.enabled = true; // while a vehicle is driven the stage is in manual mode: the chase camera owns the view, and turning the orbit controls back on made a tap or drag jump the camera
     el.style.cursor = "";
+    if (d.ghost) { if (ghost && !d.moved && !d.grab && e.type === "pointerup") { aim(e); ghostAt(); } return; }
     if (dr?.active) {
       const it = items.get(dr.id);
       it.lift = 0;
@@ -1453,6 +1500,7 @@ export function createRoomScene(container, cb = {}) {
     if (was !== m && room) fit(false); // the home screen shows the house full screen, the shop shows it above its sheet: each has its own framing
     if (m !== "home" && act?.phase === "walk") cancelAct(); // furniture is being arranged: no walk to a vehicle on the side
     if (m !== "buy") {
+      cancelGhost();
       select(null);
       marker.visible = false;
     }
@@ -1476,6 +1524,9 @@ export function createRoomScene(container, cb = {}) {
     select,
     rotateView,
     rotateSelected,
+    startGhost, cancelGhost, zoomBy, resetView,
+    rotateGhost: () => { if (ghost) ghostSet(ghost.x, ghost.z, (ghost.rot + 1) % 4); },
+    ghostSpot: () => (ghost?.ok ? { x: ghost.x, z: ghost.z, rot: ghost.rot } : null),
     setView: (v) => { autoYard = false; return setView(v); }, // the player chose a view: it stays
     getView: () => view,
     setVehicles: (list) => fleet.setVehicles(cb.garage === false ? [] : list), // a purchase preview has no garage, so no parked vehicles are drawn (the player's vehicles themselves are untouched)

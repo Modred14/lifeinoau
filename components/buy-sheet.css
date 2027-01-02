@@ -48,3 +48,14 @@
 /* narrow panels (small desktops, small phones): stack the footer on every card, so they all stay the same height */
 .cat { container-type: inline-size; }
 @container (max-width: 359px) { .cat-meta, .cat-foot { flex-direction: column; align-items: flex-start; } .cat-act { align-self: stretch; text-align: center; } }
+
+/* Buy mode toolbar (foot of the house view) and the placement bar above it */
+.gx[data-mode="buy"] .gx-tr { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; top: auto; bottom: calc(var(--gx-bottom) + 6px); left: var(--edge); right: var(--edge); pointer-events: none; }
+.gx[data-mode="buy"] .gx-tr button { pointer-events: auto; width: 40px; height: 40px; min-height: 40px; padding: 0; }
+.gx[data-mode="buy"] .gx-tr button:disabled { opacity: 0.4; }
+.gx-tr button[data-redo] svg { transform: scaleX(-1); }
+.bm-place { position: absolute; z-index: 5; left: var(--edge); right: var(--edge); bottom: calc(var(--gx-bottom) + 58px); width: fit-content; max-width: calc(100% - 2 * var(--edge)); margin: 0 auto; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; padding: 8px; border-radius: 14px; background: #f5f5f2; color: #191b1f; box-shadow: 0 12px 30px -12px #000a; }
+.bm-place span { display: grid; padding: 0 6px; font-size: 0.75rem; }
+.bm-place span b { font-size: 0.9rem; }
+.bm-place button:not(.go) { background: #e9e9e5; color: #191b1f; border: 0; }
+@media (min-width: 900px) { .gx[data-mode="buy"][data-sheet="full"] .bm-place { right: calc(var(--cat-w) + 2 * var(--edge)); } }
