@@ -601,12 +601,20 @@ export function createRoomScene(container, cb = {}) {
       fitR = (r) => Math.max(r / Math.sin(vf / 2), r / Math.sin(hf / 2));
     const yardR = viewPlot().plot.side * 0.5 * Math.SQRT2 + 1.2;
     const [yx, yz] = yardCentre();
-    if (view === "yard") return { dist: fitR(yardR), target: [yx, 0.2, yz], max: fitR(yardR) * 1.15 };
+    const buy = mode === "buy";
+    if (view === "yard") {
+      if (!buy) return { dist: fitR(yardR), target: [yx, 0.2, yz], max: fitR(yardR) * 1.15 };
+      // Buy mode: fit the plot's actual corners, not a sphere around it, so the garden fills the viewport
+      const p = viewPlot().plot, plotBox = { x0: p.x0 - W / 2, x1: p.x1 - W / 2, z0: p.z0 - D / 2, z1: p.z1 - D / 2, h: WALL_H };
+      const y = fitBox(plotBox, dir ?? camera.position.clone().sub(controls.target), { t: Math.min(76, h * 0.14), b: 12, l: 16, r: 16 });
+      return { ...y, max: y.dist * 1.25 };
+    }
     // the house view: the house and the garage beside it, filling the screen. (On a tall, narrow screen only the front of the garage is kept in, so the house itself stays big.)
     const g = plotFor(room).garage, tall = aspect < 0.8, full = mode === "home";
     const noGarage = cb.garage === false; // the Buy preview: frame the house and a small compound around it, not the garage hall
-    const box = noGarage ? (() => { const b = { x0: -W / 2 - 2.4, x1: W / 2 + 2.4, z0: -D / 2 - 2.4, z1: D / 2 + 3.2, h: WALL_H }; for (const r of reachOf(room, cb.items)) { b.x0 = Math.min(b.x0, r.x0 - W / 2 - 0.6); b.x1 = Math.max(b.x1, r.x1 - W / 2 + 0.6); b.z0 = Math.min(b.z0, r.z0 - D / 2 - 0.6); b.z1 = Math.max(b.z1, r.z1 - D / 2 + 0.6); } return b; })() : { x0: -W / 2 - 0.9, x1: g.x1 - W / 2 + 0.9, z0: Math.min(-D / 2, tall ? g.z1 - 8 - D / 2 : g.z0 - D / 2) - 0.9, z1: Math.max(D / 2, g.z1 - D / 2) + 1.4, h: WALL_H };
-    const pad = full ? { t: Math.min(74, h * 0.12), b: Math.min(86, h * 0.14), l: 14, r: 14 } : { t: 8, b: 8, l: 10, r: 10 };
+    const box = buy ? { x0: -W / 2 - 0.6, x1: W / 2 + 0.6, z0: -D / 2 - 0.6, z1: D / 2 + 1, h: WALL_H } // the house itself; the garden has its own view
+      : noGarage ? (() => { const b = { x0: -W / 2 - 2.4, x1: W / 2 + 2.4, z0: -D / 2 - 2.4, z1: D / 2 + 3.2, h: WALL_H }; for (const r of reachOf(room, cb.items)) { b.x0 = Math.min(b.x0, r.x0 - W / 2 - 0.6); b.x1 = Math.max(b.x1, r.x1 - W / 2 + 0.6); b.z0 = Math.min(b.z0, r.z0 - D / 2 - 0.6); b.z1 = Math.max(b.z1, r.z1 - D / 2 + 0.6); } return b; })() : { x0: -W / 2 - 0.9, x1: g.x1 - W / 2 + 0.9, z0: Math.min(-D / 2, tall ? g.z1 - 8 - D / 2 : g.z0 - D / 2) - 0.9, z1: Math.max(D / 2, g.z1 - D / 2) + 1.4, h: WALL_H };
+    const pad = buy ? { t: Math.min(76, h * 0.14), b: 12, l: 16, r: 16 } : full ? { t: Math.min(74, h * 0.12), b: Math.min(86, h * 0.14), l: 14, r: 14 } : { t: 8, b: 8, l: 10, r: 10 };
     const f = fitBox(box, dir ?? camera.position.clone().sub(controls.target), pad);
     return { ...f, max: fitR(yardR) * 1.15 };
   }
@@ -636,7 +644,7 @@ export function createRoomScene(container, cb = {}) {
       sp.radius = fitDist;
       camera.position.copy(controls.target).add(off.setFromSpherical(sp));
       controls.update();
-    } else controls.target.set(f.target[0], controls.target.y, f.target[2]);
+    } else if (mode !== "buy") controls.target.set(f.target[0], controls.target.y, f.target[2]); // Buy mode keeps where the player panned to
   }
   /** Switch between the house and the whole yard. The camera glides there; the player's own zoom is not forgotten. */
   function setView(v) {
@@ -650,6 +658,13 @@ export function createRoomScene(container, cb = {}) {
     stage.flyTo(f.target[0], f.target[1], f.target[2], f.dist, view === "yard" ? 0.95 : undefined);
     return view;
   }
+  // panning stays over the plot, so the home can never be lost off screen
+  controls.addEventListener("change", () => {
+    if (mode !== "buy" || !room) return;
+    const p = viewPlot().plot, t = controls.target;
+    const dx = THREE.MathUtils.clamp(t.x, p.x0 - W / 2, p.x1 - W / 2) - t.x, dz = THREE.MathUtils.clamp(t.z, p.z0 - D / 2, p.z1 - D / 2) - t.z;
+    if (dx || dz) { t.x += dx; t.z += dz; camera.position.x += dx; camera.position.z += dz; }
+  });
   const ro = new ResizeObserver(() => fit(false));
   ro.observe(container);
   controls.addEventListener("start", () => {
@@ -1433,6 +1448,8 @@ export function createRoomScene(container, cb = {}) {
 
   function setMode(m) {
     const was = mode; mode = m;
+    controls.enablePan = m === "buy"; // right-drag or two fingers
+    if (was !== m) userZoomed = false;
     if (was !== m && room) fit(false); // the home screen shows the house full screen, the shop shows it above its sheet: each has its own framing
     if (m !== "home" && act?.phase === "walk") cancelAct(); // furniture is being arranged: no walk to a vehicle on the side
     if (m !== "buy") {

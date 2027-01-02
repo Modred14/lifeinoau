@@ -32,8 +32,10 @@
 
 @media (max-width: 899px) { .gx[data-mode="buy"] { --sheet-h: min(46dvh, 420px); } .gx[data-mode="buy"][data-sheet="min"] { --sheet-h: 62px; } }
 @media (min-width: 900px) {
-  .gx { --cat-w: clamp(380px, 30vw, 500px); }
-  .gx[data-mode="buy"] { --gx-bottom: calc(var(--nav-h) + var(--safe-b) + 12px); }
+  .gx { --cat-w: clamp(340px, 32vw, 600px); }
+  /* [data-sheet] outranks game-home.css's phone rule whichever stylesheet loads last */
+  .gx[data-mode="buy"][data-sheet] { --gx-top: calc(var(--safe-t) + 76px); --gx-bottom: calc(var(--nav-h) + var(--safe-b) + 4px); }
+  .gx[data-mode="buy"] .gx-scene { left: 0; }
   .gx[data-mode="buy"][data-sheet="full"] .gx-scene { right: calc(var(--cat-w) + 2 * var(--edge)); }
   .gx[data-mode="buy"][data-sheet="full"] .gx-tr { right: calc(var(--cat-w) + 2 * var(--edge)); }
   .cat { left: auto; right: var(--edge); top: calc(var(--safe-t) + 86px); height: auto; padding: 18px; display: grid; grid-template-columns: 84px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 12px; }
@@ -42,5 +44,5 @@
   .cat-head input { order: 1; flex: 1 0 100%; }
   .cat-tabs { flex-direction: column; min-height: 0; overflow-y: auto; }
   .cat .cat-tabs button { flex-direction: column; gap: 3px; padding: 8px 4px; border-radius: 16px; background: transparent; font-size: 0.74rem; text-align: center; }
-  .cat-body { grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); }
+  .cat-body { grid-template-columns: repeat(auto-fill, minmax(min(124px, calc(50% - 4px)), 1fr)); }
 }
