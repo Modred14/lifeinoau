@@ -13,6 +13,9 @@
 // ("enter") or out ("exit") has begun, or (phase null) it is over or was cancelled; onBlocked(text) says why a vehicle cannot be got into or out of.
 import * as THREE from "three";
 import { createStage } from "./stage.js";
+import { homeRig } from "./homeLighting.js";
+import { skyAt, minuteAt, overrideMinute } from "./daylight.js";
+import { serverTime } from "../lib/serverClock.js";
 import { createAvatar } from "./avatar/loadAvatar.js";
 import { createIdleController, IDLE_DELAY } from "./avatar/idleEmote.js";
 import { buildFurniture, setGlow, posterTex } from "./furnitureModels.js";
@@ -124,7 +127,7 @@ function finishTexture(kind, repeatX = 1, repeatY = 1) {
 // where a spot `at` (in cells along a wall, 0 to its length) sits in that wall's own frame (see buildRoom)
 const wallX = (side, at, W, D) => ({ N: at - W / 2, S: W / 2 - at, W: D / 2 - at, E: at - D / 2 })[side];
 
-function windowDecor(theme, w = 1.3, h = 1.25) {
+function windowDecor(theme, w = 1.3, h = 1.25, lit = null) {
   const g = new THREE.Group(),
     frame = mat(theme.trim, { roughness: 0.5 });
   const glass = new THREE.Mesh(
@@ -136,6 +139,7 @@ function windowDecor(theme, w = 1.3, h = 1.25) {
       roughness: 0.2,
     }),
   );
+  lit?.add(glass.material);
   glass.position.set(0, h / 2, 0.012);
   g.add(glass);
   for (const [bw, bh, x, y] of [
@@ -310,7 +314,8 @@ export function createRoomScene(container, cb = {}) {
   const el = renderer.domElement;
 
   // light
-  scene.add(new THREE.HemisphereLight(0xdfeaff, 0x56627f, 1.05));
+  const hemi = new THREE.HemisphereLight(0xdfeaff, 0x56627f, 1.05);
+  scene.add(hemi);
   const sun = new THREE.DirectionalLight(0xffefd2, 2.5);
   sun.position.set(7, 11, 5);
   sun.castShadow = true;
@@ -324,6 +329,19 @@ export function createRoomScene(container, cb = {}) {
   const lamp = new THREE.PointLight(0xffc98a, 14, 12, 1.7);
   lamp.position.set(0, 2.5, 0);
   scene.add(lamp);
+
+  // follow the game clock: daylight through the day, warm lamps and dim windows at night
+  const windowGlass = new Set();
+  let lampBase = 14, lastMinute = -1;
+  function lightByClock() {
+    const minute = Math.floor(overrideMinute() ?? minuteAt(serverTime()));
+    if (minute === lastMinute) return;
+    lastMinute = minute;
+    const r = homeRig(skyAt(minute).night);
+    hemi.intensity = r.hemi; sun.intensity = r.sun; fill.intensity = r.fill; lamp.intensity = lampBase * r.lamp;
+    renderer.toneMappingExposure = r.exposure;
+    for (const m of windowGlass) m.emissiveIntensity = r.window;
+  }
 
   const occluder = createOccluder(THREE),
     world = new THREE.Group(),
@@ -523,25 +541,25 @@ export function createRoomScene(container, cb = {}) {
         if (dr.dir === "v") th.rotation.y = Math.PI / 2;
         world.add(th);
       }
-      for (const w of L.windows) place(w.side, windowDecor(theme, w.w, w.h), wallX(w.side, w.at, W, D), w.y ?? 0.95);
+      for (const w of L.windows) place(w.side, windowDecor(theme, w.w, w.h, windowGlass), wallX(w.side, w.at, W, D), w.y ?? 0.95);
       for (const d of L.decor) place(d.side, d.kind === "ac" ? acDecor() : d.kind === "clock" ? clockDecor(theme) : posterDecor(d.n ?? 0, theme), wallX(d.side, d.at, W, D), d.y ?? 1.55);
     } else {
-    place("N", windowDecor(theme), W * 0.2, 0.95);
+    place("N", windowDecor(theme, undefined, undefined, windowGlass), W * 0.2, 0.95);
     place("N", acDecor(), -W * 0.2, 2.45);
     place("N", posterDecor(0, theme), -W * 0.02, 1.55);
     place("N", clockDecor(theme), W * 0.02 + 0.9, 2.45);
-    place("W", windowDecor(theme, 1.1, 1.1), D * 0.18, 1.0);
+    place("W", windowDecor(theme, 1.1, 1.1, windowGlass), D * 0.18, 1.0);
     place("W", posterDecor(1, theme), -D * 0.12, 1.6);
-    place("E", windowDecor(theme, 1.3, 1.25), -D * 0.1, 0.95);
+    place("E", windowDecor(theme, 1.3, 1.25, windowGlass), -D * 0.1, 0.95);
     place("E", posterDecor(2, theme), D * 0.2, 1.6);
     place("E", acDecor(), D * 0.32, 2.45);
-    place("S", windowDecor(theme, 1.5, 1.2), -W * 0.15, 0.95);
+    place("S", windowDecor(theme, 1.5, 1.2, windowGlass), -W * 0.15, 0.95);
     place("S", posterDecor(3, theme), W * 0.2, 1.6);
     place("S", clockDecor(theme), W * 0.32, 2.4);
     // the walls are long now: a second window on the north, south and east walls (clear of the curtains and fittings already there), so none of them looks bare
-    place("N", windowDecor(theme), -W * 0.36, 0.95);
-    place("S", windowDecor(theme, 1.3, 1.2), -W * 0.36, 0.95);
-    place("E", windowDecor(theme, 1.3, 1.25), -D * 0.35, 0.95);
+    place("N", windowDecor(theme, undefined, undefined, windowGlass), -W * 0.36, 0.95);
+    place("S", windowDecor(theme, 1.3, 1.2, windowGlass), -W * 0.36, 0.95);
+    place("E", windowDecor(theme, 1.3, 1.25, windowGlass), -D * 0.35, 0.95);
     }
     // light and camera framing for this size
     const pc = plotFor(room), sc = Math.max(Math.max(W, D) * 0.75 + 2 + Math.min(10, pc.plot.side * 0.3), Math.max(Math.abs(pc.garage.x1 - W / 2), Math.abs(pc.garage.z0 - D / 2)) * 0.85 + 4); // the shadows also reach across the yard and over the garage
@@ -557,7 +575,8 @@ export function createRoomScene(container, cb = {}) {
     const span = Math.hypot(W, D); // one lamp in the middle: its reach and strength grow with the room so the far corners are not left dim
     lamp.position.set(0, WALL_H - 0.55, 0);
     lamp.distance = Math.max(12, span * 0.95);
-    lamp.intensity = 14 * Math.max(1, Math.sqrt((W * D) / 48));
+    lampBase = 14 * Math.max(1, Math.sqrt((W * D) / 48));
+    lastMinute = -1; // relight the rebuilt room
     itemsRoot.position.set(0, 0, 0);
     const shape = `${W}x${D}:${room.layout ?? ""}`;
     if (shape !== builtShape) { // a different home: the character walks in again
@@ -1346,6 +1365,7 @@ export function createRoomScene(container, cb = {}) {
   // ----- frame -----
   const proj = new THREE.Vector3();
   stage.onFrame((t, dt) => {
+    lightByClock();
     if (!room) return;
     fleet.update(dt);
     if (Math.abs(spinLeft) > 0.002) {

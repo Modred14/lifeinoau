@@ -120,6 +120,7 @@ export async function startTrip(env, o) {
   if (!plan.ok) { const e = Object.assign(new Error(WHY[plan.reason] ?? "That trip cannot be planned."), { reason: plan.reason === "unreachable" ? "unreachable" : "noroad", text: WHY[plan.reason] }); throw e; }
   let B = plan.B; const driven = !!plan.driven, auto = driven;
   const world = new THREE.Group(); world.scale.setScalar(S); stage.scene.add(world);
+  let exposureSky = stage.renderer.toneMappingExposure, exposureSet = null;
   const saved = { near: cam.near, fov: cam.fov, shadow: { l: light.sun.shadow.camera.left, r: light.sun.shadow.camera.right, t: light.sun.shadow.camera.top, b: light.sun.shadow.camera.bottom } };
   stage.setManual(true); campus.setTripMode(true); campus.setSelected(null); cam.near = 0.03; cam.updateProjectionMatrix();
   Object.assign(light.sun.shadow.camera, { left: -14, right: 14, top: 14, bottom: -14 }); light.sun.shadow.camera.updateProjectionMatrix();
@@ -130,7 +131,7 @@ export async function startTrip(env, o) {
   if (o.home) {
     try { home = createHomeCompound({ parent: world, svc, room: o.home.room, items: o.home.items ?? [], vehicles: o.home.vehicles ?? [], anchor: fromP, seed: o.home.seed ?? "", activeId: o.home.activeId ?? null, interior: !!o.homeInterior, low: densityFor() === DENSITY_LOW, onSound: (e) => audio?.homeSound?.(e) }); } catch (e) { console.warn("home compound", e); home = null; }
     if (home) { campus.clearScenery?.([compoundRing(o.home.room, home.lot)]); disposers.push(() => campus.clearScenery?.([])); }   // no tree or bush stands in the yard, the house or the driveway
-    if (home) { disposers.push(() => home.dispose()); const e = home.portal.exit; plan = { ...plan, B: home.B, goal: { x: e.x, z: e.z }, start: { x: e.x, z: e.z } }; B = plan.B; }
+    if (home) { disposers.push(() => { home.dispose(); if (exposureSet != null) stage.renderer.toneMappingExposure = exposureSky; }); const e = home.portal.exit; plan = { ...plan, B: home.B, goal: { x: e.x, z: e.z }, start: { x: e.x, z: e.z } }; B = plan.B; }
   }
 
   // ---- the guide: a ribbon of chevrons on the way to go, and the beam over the destination ----
@@ -437,6 +438,8 @@ export async function startTrip(env, o) {
     for (const ev of traffic.sim.takeEvents()) { if (Math.hypot(ev.x - camPt.x, ev.z - camPt.z) < 70) playSound(ev.kind === "launch" ? "crash" : ev.kind === "knockdown" ? "thump" : "bump"); try { o.onHit?.(ev); } catch { /* the page's handler must never stop the trip */ } }
     if (inp.stop) flow.stopAuto(); if (inp.door) flow.pressDoor(); if (inp.goIn) flow.enterNow();
     home?.update(dt, flow.walker.x, flow.walker.z, cam.position);
+    // indoors the camera exposes for a room, not for open sky. The sky rig only rewrites exposure when the clock moves, so remember its value.
+    if (home) { const r = stage.renderer; if (r.toneMappingExposure !== exposureSet) exposureSky = r.toneMappingExposure; r.toneMappingExposure = exposureSet = exposureSky * home.exposureK; }
     homeNow = !!(o.homeInterior && home?.inside); flow.walker.indoor = homeNow; home?.setPrivate?.(!!act?.state?.private && act.state.stage !== "walk");
     flow.update(dt, { dx: ax2, dz: az2, mag: m2, run: inp.run, gas: inp.gas, brake: inp.brake, steer: inp.steer, exit: inp.exit, enter: inp.enter, close: inp.close, jack: inp.jack, fly: inp.fly, climb: inp.climb, skip: inp.skip });   // (jack: Open Car on a car that is not yours. It was read above and never handed on, so the button did nothing)
     lastPhase = F.phase;

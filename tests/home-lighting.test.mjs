@@ -1,0 +1,11 @@
+const L = await import("../lib3d/homeLighting.js");
+let bad = 0; const chk = (n, ok) => { console.log(`${ok ? "ok  " : "FAIL"} ${n}`); if (!ok) bad++; };
+const s = 0.09, w = L.lampInWorld(12, s), at = (i, d) => i / Math.pow(d, L.LAMP_DECAY);
+chk("a scaled lamp lights the floor the same as an unscaled one", Math.abs(at(w.intensity, 2.9 * s) - at(12, 2.9)) < 1e-9);
+chk("the lamp's range scales too", Math.abs(w.distance - L.LAMP_RANGE * s) < 1e-9);
+chk("lamps are much stronger at night", L.lampCells(1, true) > 5 * L.lampCells(0, true));
+chk("outside, exposure is untouched", L.indoorExposure(1, 0) === 1 && L.indoorExposure(1, 1) === 1);
+chk("indoors, exposure is lower than under open sky", L.indoorExposure(0, 0) < 1 && L.indoorExposure(0, 1) < 1);
+const day = L.homeRig(0), night = L.homeRig(1);
+chk("/home: night has less sun, dimmer windows, more lamp", night.sun < day.sun && night.window < day.window && night.lamp > day.lamp);
+if (bad) process.exit(1);

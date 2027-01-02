@@ -7,6 +7,7 @@ import { layoutOf, wallRuns, zoneAt } from "../lib/layouts.js";
 import { tierOf, finishFor, roughnessOf } from "../lib/homeFinish.js";
 import { entranceOf, HOLE_W } from "./houseShell.js";
 
+import { lampInWorld, lampCells } from "./homeLighting.js";
 export const PT = 0.16;        // an inner wall is this thick (about 14 cm)
 export const DOOR_H = 2.45, DOOR_LEAF_W = 0.94, SKIRT_H = 0.12;
 const OPEN_AT = 1.7, CLOSE_AT = 2.4, HEAR = 9; // cells: a door opens when someone is this near, closes when they are this far, and is heard within HEAR
@@ -141,6 +142,7 @@ export function buildInterior(THREE, room, { wallH, low = false, wall = "#e6e0d2
 
   const nearest = (cx, cz, skip = -1) => { let best = -1, bd = 1e9; zones.forEach((z, i) => { if (i === skip) return; const d = Math.hypot(z.x - cx, z.z - cz); if (d < bd) { bd = d; best = i; } }); return best; };
   let privateOn = false; const setPrivate = (on) => { privateOn = !!on; };
+  const ws = new THREE.Vector3();
   function update(dt, { cx = 0, cz = 0, night = 0, mix = 0 } = {}) {
     const here = L ? zoneAt(L, Math.floor(cx), Math.floor(cz)) : null, shut = privateOn && here && (here.kind === "bath" || here.kind === "toilet") ? here.id : null; // a shower or the toilet: the door of that room is shut for as long as it lasts
     const px = cx - W / 2, pz = cz - D / 2, inside = 1 - mix, e = 1 - Math.exp(-dt * 7);
@@ -152,7 +154,7 @@ export function buildInterior(THREE, room, { wallH, low = false, wall = "#e6e0d2
       d.hinge.rotation.y = -d.into * 1.55 * d.k;
     }
     const glow = 0.15 + 0.85 * night; for (const m of lamps) m.emissiveIntensity = 0.2 + 1.3 * glow * inside;
-    if (lights.length) { const a = nearest(px, pz), b = nearest(px, pz, a); [a, b].forEach((zi, n) => { const l = lights[n]; if (zi < 0) { l.intensity = 0; return; } const z = zones[zi]; l.position.set(z.x, wallH - 0.5, z.z); l.intensity += ((n ? 3 : 5) * (0.35 + 0.9 * night) * inside - l.intensity) * e; }); }
+    if (lights.length) { const s = group.getWorldScale(ws).x; const a = nearest(px, pz), b = nearest(px, pz, a); [a, b].forEach((zi, n) => { const l = lights[n]; if (zi < 0) { l.intensity = 0; return; } const z = zones[zi]; l.position.set(z.x, wallH - 0.5, z.z); const w = lampInWorld(lampCells(night, !n) * inside, s); l.distance = w.distance; l.intensity += (w.intensity - l.intensity) * e; }); }
   }
   const setCeiling = (on) => { ceil.castShadow = !!on; };
   function dispose() { for (const m of mats) m.dispose(); for (const x of geos) x.dispose(); for (const t of texs) t.dispose(); group.removeFromParent(); }
