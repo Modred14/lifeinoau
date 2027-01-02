@@ -86,3 +86,15 @@
   .gx[data-mode="buy"] .gx-tr { gap: 4px; left: 4px; right: 4px; }
   .gx[data-mode="buy"] .gx-tr button { width: 36px; }
 }
+/* short phones: a thin strip of side-by-side cards so the house keeps its room; the handle still opens the full grid */
+@media (max-width: 899px) and (max-height: 640px) {
+  .gx[data-mode="buy"][data-sheet="full"] { --sheet-h: 228px; }
+  .cat[data-tall="0"] .cat-body { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 232px; grid-auto-rows: 100%; grid-template-rows: minmax(0, 1fr); overflow-x: auto; overflow-y: hidden; }
+  .cat[data-tall="0"] .cat-card { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: 1fr auto; column-gap: 8px; padding: 5px; height: 100%; min-height: 0; overflow: hidden; }
+  .cat[data-tall="0"] .cat-pic { grid-row: 1 / -1; height: 100%; width: auto; aspect-ratio: 1; }
+  .cat[data-tall="0"] .cat-meta { display: none; }
+  .cat[data-tall="0"] .cat-name { align-self: start; min-height: 0; font-size: 0.8rem; }
+  .cat[data-tall="0"] .cat-foot { flex-direction: row; align-items: center; }
+  .cat[data-tall="0"] .cat-act { align-self: center; }
+}
+@media (max-width: 899px) { .cat .cat-search { min-width: 0; } .cat .cat-bal { flex: none; } }
