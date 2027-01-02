@@ -400,6 +400,12 @@ export default function GameHome({
   }, [placing]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (!buying) { setPlacing(null); hist.current = { past: [], future: [] }; } }, [buying]);
 
+  // the catalogue gets the same three functions on every render, so it can skip renders it does not need
+  const shop = useRef({});
+  shop.current = { buy: (k) => startPlacing(k), place: (id) => { const it = items.find((i) => String(i.id) === String(id)); if (it) startPlacing(it.key, id); } };
+  const shopBuy = useCallback((k) => shop.current.buy(k), []), shopPlace = useCallback((id) => shop.current.place(id), []),
+    shopToggle = useCallback(() => setCollapsed((v) => !v), []);
+
   const movable = sel && !isFixture(sel.key),
     carryable = sel && movable && sel.placed && rd?.room && canGoOutside(sel.key) && !isOutdoor(sel.key);
   const tool = sel && (sel.placed || !isFixture(sel.key)) && {
@@ -670,10 +676,10 @@ export default function GameHome({
           items={items}
           balanceKobo={rd?.balanceKobo ?? st.balanceKobo}
           busy={busy || !roomReady}
-          onBuy={(k) => startPlacing(k)}
-          onPlace={(id) => { const it = items.find((i) => String(i.id) === String(id)); if (it) startPlacing(it.key, id); }}
+          onBuy={shopBuy}
+          onPlace={shopPlace}
           collapsed={collapsed}
-          onToggle={() => setCollapsed((v) => !v)}
+          onToggle={shopToggle}
         />
       )}
     </div>

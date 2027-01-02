@@ -1,7 +1,7 @@
 "use client";
 // components/BuySheet.js
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "./Icon";
 import { CATEGORIES, ITEMS, ITEM_KEYS, inShop } from "@/lib/furniture.js";
 import { fmtN } from "@/lib/classes.js";
@@ -30,10 +30,11 @@ const stars = (score) => "★".repeat(score >= 10 ? 3 : score >= 5 ? 2 : 1);
 const OWNED = "__stored"; // not "storage": that is also the id of a shop category
 
 /** The Buy mode catalogue: a side panel on wide screens, a bottom sheet on phones. */
-export default function BuySheet({ items, balanceKobo, busy, onBuy, onPlace, collapsed, onToggle }) {
+function BuySheet({ items, balanceKobo, busy, onBuy, onPlace, collapsed, onToggle }) {
   const stored = items.filter((i) => !i.placed);
   const [cat, setCat] = useState("all");
   const [q, setQ] = useState("");
+  const [tall, setTall] = useState(false); // phones and tablets: the sheet pulled up for browsing
   const owned = useMemo(() => {
     const m = {};
     for (const i of items) m[i.key] = (m[i.key] ?? 0) + 1;
@@ -79,7 +80,8 @@ export default function BuySheet({ items, balanceKobo, busy, onBuy, onPlace, col
   };
 
   return (
-    <section className="cat" aria-label="Furniture catalogue">
+    <section className="cat" aria-label="Furniture catalogue" data-tall={tall ? "1" : "0"}>
+      <button type="button" className="cat-grab" aria-expanded={tall} aria-label={tall ? "Make the catalogue shorter" : "Make the catalogue taller"} onClick={() => setTall((v) => !v)}><i /></button>
       <header className="cat-head">
         <h2>Catalogue</h2>
         <span className="cat-bal num">{fmtN(bal)}</span>
@@ -112,3 +114,6 @@ export default function BuySheet({ items, balanceKobo, busy, onBuy, onPlace, col
     </section>
   );
 }
+
+// re-rendered only when what it shows changes, not on every tick of the screen around it
+export default memo(BuySheet);

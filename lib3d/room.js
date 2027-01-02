@@ -1213,6 +1213,11 @@ export function createRoomScene(container, cb = {}) {
     "pointerdown",
     (e) => {
       if (e.button !== 0 || !room || fleet.isDriving()) return; // at the wheel the picture is not touched: no furniture drag, no tap, nothing that could give the camera back to the orbit controls
+      if (!e.isPrimary) { // a second finger means a camera gesture: put back whatever the first one had picked up
+        if (drag) { const it = items.get(drag.id); it.data = { ...drag.start }; it.t = targetOf(it.data); it.lift = 0; level(it); drag = null; updateMarker(); }
+        down = null; controls.enabled = true;
+        return;
+      }
       aim(e);
       if (ghost) { // placing: drag the preview to move it, tap to jump it there; dragging elsewhere still turns the view
         const grab = ray.intersectObject(ghost.group, true).length > 0;
