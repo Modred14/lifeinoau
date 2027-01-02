@@ -3,13 +3,36 @@
 // Each builder returns a THREE.Group centred on its footprint, standing on y = 0, front facing +z.
 // Materials are created per piece so one item can glow when selected without lighting up all the others.
 import * as THREE from "three";
+import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { ITEMS } from "../lib/furniture.js";
 
 const rng = (seed) => () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
 
-function mat(color, o = {}) { return new THREE.MeshStandardMaterial({ color, roughness: 0.72, metalness: 0, ...o }); }
+// Surfaces: how each material takes the light, plus a pale shared detail map (grain, weave) that the piece's own colour tints.
+const SURFACE = { paint: { roughness: 0.72 }, wood: { roughness: 0.52 }, fabric: { roughness: 0.96 }, leather: { roughness: 0.45 }, metal: { roughness: 0.3, metalness: 0.75 }, ceramic: { roughness: 0.18 } };
+const WOODS = new Set(["#b07a4a", "#d2a46f", "#6e4a2c", "#8b5e3c", "#b18359", "#69462f"]), METALS = new Set(["#aeb7c4", "#b7c1c6", "#c8a65d"]);
+const details = {};
+function detailMap(kind) {
+  if (typeof document === "undefined" || !["wood", "fabric", "leather"].includes(kind)) return null;
+  return (details[kind] ??= canvasTex(128, 128, (g, w, h) => {
+    const r = rng(kind.length * 97);
+    g.fillStyle = "#f2f2f2"; g.fillRect(0, 0, w, h);
+    if (kind === "wood") for (let i = 0; i < 46; i++) { const y = r() * h; g.strokeStyle = `rgba(70,45,25,${0.08 + r() * 0.22})`; g.lineWidth = 0.6 + r() * 2; g.beginPath(); g.moveTo(0, y); g.bezierCurveTo(w * 0.3, y + r() * 6 - 3, w * 0.7, y + r() * 6 - 3, w, y); g.stroke(); }
+    else if (kind === "fabric") for (let y = 0; y < h; y += 3) for (let x = 0; x < w; x += 3) { g.fillStyle = `rgba(0,0,0,${((x + y) % 6 ? 0.03 : 0.12) + r() * 0.08})`; g.fillRect(x, y, 2, 2); }
+    else for (let i = 0; i < 700; i++) { g.fillStyle = `rgba(0,0,0,${r() * 0.1})`; g.beginPath(); g.arc(r() * w, r() * h, 0.5 + r() * 1.4, 0, 7); g.fill(); }
+  }, [1, 1]));
+}
+function mat(color, o = {}) {
+  const { surface, ...rest } = o, key = String(color).toLowerCase();
+  const kind = surface ?? (rest.transparent || rest.emissive ? "paint" : WOODS.has(key) ? "wood" : METALS.has(key) ? "metal" : "paint");
+  const map = detailMap(kind), m = new THREE.MeshStandardMaterial({ color, roughness: 0.72, metalness: 0, ...SURFACE[kind], ...(map ? { map } : {}), ...rest });
+  m.userData.surface = kind;
+  return m;
+}
+// boxes get a small bevel so edges catch the light; slivers stay plain, where a bevel would not be seen
+const boxGeometry = (w, h, d) => { const t = Math.min(w, h, d); return t < 0.05 ? new THREE.BoxGeometry(w, h, d) : new RoundedBoxGeometry(w, h, d, 1, Math.min(0.045, t * 0.3)); };
 function box(g, [w, h, d], [x, y, z], color, o) {
-  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), typeof color === "object" && color.isMaterial ? color : mat(color, o));
+  const m = new THREE.Mesh(boxGeometry(w, h, d), typeof color === "object" && color.isMaterial ? color : mat(color, o));
   m.position.set(x, y + h / 2, z); m.castShadow = true; m.receiveShadow = true; g.add(m); return m;
 }
 function cyl(g, [rt, rb, h], [x, y, z], color, o, seg = 20) {
@@ -133,17 +156,26 @@ function parasol(g, x, y, r, colors) {
 }
 
 function bed(g, wide, sheet) {
-  const W = wide ? 1.92 : 0.92, D = 1.92;
+  const W = wide ? 1.92 : 0.92, D = 1.92, cloth = { surface: "fabric" };
   box(g, [W, 0.3, D], [0, 0, 0], WOOD_D);
-  box(g, [W - 0.06, 0.22, D - 0.1], [0, 0.3, 0.02], WHITE);
-  box(g, [W - 0.04, 0.1, D * 0.58], [0, 0.5, D * 0.2], sheet);
+  box(g, [W - 0.06, 0.22, D - 0.1], [0, 0.3, 0.02], WHITE, cloth); // mattress
+  box(g, [W - 0.01, 0.11, D * 0.58], [0, 0.5, D * 0.2], sheet, cloth); // blanket
+  box(g, [W - 0.005, 0.13, 0.16], [0, 0.5, D * 0.2 - D * 0.29 + 0.07], "#eee6d8", cloth); // its turned-back fold
   box(g, [W, 0.78, 0.07], [0, 0, -D / 2 + 0.035], WOOD_D);
-  for (const px of wide ? [-0.45, 0.45] : [0]) box(g, [0.62, 0.13, 0.34], [px, 0.52, -D / 2 + 0.42], "#ffffff", { roughness: 0.9 });
+  const panels = wide ? 3 : 2, pw = (W - 0.12) / panels;
+  for (let i = 0; i < panels; i++) box(g, [pw - 0.03, 0.32, 0.07], [-(W - 0.12) / 2 + pw * (i + 0.5), 0.43, -D / 2 + 0.09], sheet, cloth); // padded headboard
+  for (const px of wide ? [-0.45, 0.45] : [0]) box(g, [0.62, 0.13, 0.34], [px, 0.52, -D / 2 + 0.42], "#ffffff", cloth);
 }
 function seat(g, color, w = 0.85, arms = true) {
-  box(g, [w, 0.34, 0.84], [0, 0.06, 0], color); box(g, [w, 0.62, 0.22], [0, 0.34, -0.31], color);
-  box(g, [w - (arms ? 0.36 : 0.1), 0.14, 0.62], [0, 0.4, 0.08], color, { roughness: 0.95 });
-  if (arms) for (const s of [-1, 1]) box(g, [0.14, 0.42, 0.78], [s * (w / 2 - 0.07), 0.06, 0.02], color);
+  const cloth = { surface: "fabric" }, inner = w - (arms ? 0.32 : 0.06), n = Math.max(1, Math.round(inner / 0.66)), cw = inner / n;
+  box(g, [w, 0.34, 0.84], [0, 0.06, 0], color, cloth);
+  box(g, [w, 0.62, 0.2], [0, 0.34, -0.32], color, cloth);
+  for (let i = 0; i < n; i++) { // separate cushions: the gaps between them read as seams
+    const x = -inner / 2 + cw * (i + 0.5);
+    box(g, [cw - 0.018, 0.15, 0.62], [x, 0.4, 0.08], color, cloth);
+    box(g, [cw - 0.03, 0.38, 0.16], [x, 0.54, -0.17], color, cloth).rotation.x = -0.12;
+  }
+  if (arms) for (const s of [-1, 1]) box(g, [0.16, 0.5, 0.82], [s * (w / 2 - 0.08), 0.06, 0.01], color, cloth);
   for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) box(g, [0.07, 0.07, 0.07], [sx * (w / 2 - 0.08), 0, sz * 0.34], WOOD_D);
 }
 function tvOn(g, tex, w = 1.45) {
@@ -565,7 +597,7 @@ export function liftBlack(group) {
   group.traverse((o) => {
     if (!o.isMesh) return;
     for (const m of [].concat(o.material)) {
-      if (!m || !m.color || m.map || m.emissiveMap || m.userData.lifted || m.transparent || (m.emissiveIntensity > 0 && m.emissive && m.emissive.getHex() !== 0)) continue;
+      if (!m || !m.color || (m.map && !Object.values(details).includes(m.map)) || m.emissiveMap || m.userData.lifted || m.transparent || (m.emissiveIntensity > 0 && m.emissive && m.emissive.getHex() !== 0)) continue;
       m.color.getHSL(hsl, THREE.SRGBColorSpace);
       if (hsl.l < MIN_L) m.color.setHSL(hsl.h, Math.min(hsl.s, 0.35), MIN_L, THREE.SRGBColorSpace);
       m.userData.lifted = true;
