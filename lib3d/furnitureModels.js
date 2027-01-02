@@ -179,6 +179,8 @@ function seat(g, color, w = 0.85, arms = true) {
   for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) box(g, [0.07, 0.07, 0.07], [sx * (w / 2 - 0.08), 0, sz * 0.34], WOOD_D);
 }
 function tvOn(g, tex, w = 1.45) {
+  box(g, [0.5, 0.025, 0.24], [0, 0.54, -0.05], "#22252c", { metalness: 0.6, roughness: 0.35 }); // foot
+  for (const x of [-0.46, 0.46]) { box(g, [0.86, 0.36, 0.02], [x, 0.07, 0.315], WOOD); box(g, [0.18, 0.025, 0.03], [x, 0.34, 0.335], STEEL); } // drawer fronts
   box(g, [1.9, 0.5, 0.62], [0, 0, 0], WOOD_D); box(g, [1.84, 0.04, 0.56], [0, 0.5, 0], WOOD);
   const frame = box(g, [w + 0.1, 0.86, 0.07], [0, 0.56, -0.05], "#0e1118");
   const scr = new THREE.Mesh(new THREE.PlaneGeometry(w, 0.76), new THREE.MeshStandardMaterial({ map: tex, emissive: "#ffffff", emissiveMap: tex, emissiveIntensity: 0.9, roughness: 0.4 }));
@@ -232,9 +234,12 @@ function vase(g, color, flowers = false) {
 }
 
 function premiumSofa(g, color, width = 2.5) {
-  box(g, [width, 0.3, 1.18], [0, 0.22, 0], color);
-  box(g, [width, 0.76, 0.2], [0, 0.45, -0.48], color);
-  for (const x of [-width / 2 + 0.12, width / 2 - 0.12]) box(g, [0.2, 0.52, 1.0], [x, 0.22, -0.02], color);
+  const cloth = { surface: "fabric" };
+  for (const x of [-width / 2 + 0.12, width / 2 - 0.12]) box(g, [0.23, 0.07, 1.03], [x, 0.72, -0.02], color, cloth); // rolled arm tops
+  box(g, [width + 0.02, 0.07, 0.24], [0, 1.19, -0.48], color, cloth);
+  box(g, [width, 0.3, 1.18], [0, 0.22, 0], color, cloth);
+  box(g, [width, 0.76, 0.2], [0, 0.45, -0.48], color, cloth);
+  for (const x of [-width / 2 + 0.12, width / 2 - 0.12]) box(g, [0.2, 0.52, 1.0], [x, 0.22, -0.02], color, cloth);
   for (const x of [-width * 0.27, 0, width * 0.27]) {
     box(g, [width * 0.24, 0.14, 0.84], [x, 0.39, 0.08], WHITE, { roughness: 0.95 });
     box(g, [width * 0.2, 0.32, 0.12], [x, 0.57, -0.35], WHITE, { roughness: 0.95 });
@@ -270,7 +275,7 @@ const BUILD = {
   // the separate toilet: a toilet and a pedestal basin on a tiled strip
   toilet: (g) => {
     box(g, [1.88, 0.03, 0.86], [0, 0, 0], "#c9d3d9", { roughness: 0.5 });                                                  // tiled floor
-    box(g, [0.4, 0.22, 0.5], [-0.4, 0.03, 0.02], WHITE, { roughness: 0.3 }); box(g, [0.36, 0.06, 0.4], [-0.4, 0.25, 0.04], "#eef2f4", { roughness: 0.3 }); // toilet base and seat
+    cyl(g, [0.2, 0.13, 0.26], [-0.4, 0.03, 0.05], WHITE, { surface: "ceramic" }); cyl(g, [0.21, 0.21, 0.035], [-0.4, 0.29, 0.06], "#eef2f4", { surface: "ceramic" }); // toilet base and seat
     box(g, [0.38, 0.4, 0.16], [-0.4, 0.25, -0.3], WHITE, { roughness: 0.3 });                                             // cistern
     cyl(g, [0.04, 0.06, 0.7], [0.4, 0.03, -0.3], WHITE); box(g, [0.42, 0.1, 0.34], [0.4, 0.73, -0.22], WHITE, { roughness: 0.3 }); cyl(g, [0.015, 0.015, 0.14], [0.4, 0.83, -0.34], STEEL); // pedestal basin and tap
   },
@@ -283,6 +288,8 @@ const BUILD = {
   },
   wardrobe: (g) => {
     box(g, [1.9, 2.15, 0.84], [0, 0, 0], WOOD_L); box(g, [1.94, 0.07, 0.88], [0, 2.15, 0], WOOD); box(g, [0.03, 2.0, 0.02], [0, 0.07, 0.43], WOOD_D);
+    box(g, [1.92, 0.1, 0.86], [0, 0, 0], WOOD_D);
+    for (const s of [-1, 1]) for (const y of [0.35, 1.2]) box(g, [0.6, 0.7, 0.02], [s * 0.47, y, 0.436], WOOD_L);
     for (const s of [-1, 1]) { box(g, [0.04, 0.34, 0.05], [s * 0.1, 0.95, 0.45], "#2b2f3a"); box(g, [0.78, 1.8, 0.015], [s * 0.46, 0.17, 0.425], WOOD, { roughness: 0.6 }); }
   },
   nightstand: (g) => {
@@ -352,11 +359,16 @@ const BUILD = {
     box(g, [0.72, 0.8, 0.6], [-0.04, 0, 0.05], "#d7dbe0", { metalness: 0.25 }); box(g, [0.72, 0.03, 0.6], [-0.04, 0.8, 0.05], "#4a4f5a");
     for (const x of [-0.22, 0.14]) { cyl(g, [0.11, 0.11, 0.03], [x, 0.83, 0.08], "#15171c"); cyl(g, [0.05, 0.05, 0.035], [x, 0.83, 0.08], "#ff7a3a", { emissive: "#ff5a1f", emissiveIntensity: 0.6 }); }
     for (const x of [-0.24, -0.08, 0.08]) cyl(g, [0.035, 0.035, 0.04], [x, 0.6, 0.37], "#15171c").rotation.x = Math.PI / 2;
+    for (const x of [-0.22, 0.14]) for (const [w, d] of [[0.28, 0.025], [0.025, 0.28]]) box(g, [w, 0.02, d], [x, 0.865, 0.08], "#22252b", { metalness: 0.6, roughness: 0.5 }); // pan supports
+    box(g, [0.72, 0.16, 0.025], [-0.04, 0.83, -0.24], "#c3c9cf", { metalness: 0.6, roughness: 0.3 }); box(g, [0.44, 0.025, 0.035], [-0.04, 0.47, 0.385], STEEL); // splash back and oven handle
     box(g, [0.5, 0.35, 0.02], [-0.04, 0.08, 0.36], "#2b2f3a"); cyl(g, [0.14, 0.14, 0.5], [0.32, 0, -0.28], "#c0392b"); cyl(g, [0.06, 0.06, 0.06], [0.32, 0.5, -0.28], "#aeb7c4");
   },
   fridge: (g) => {
-    box(g, [0.78, 1.82, 0.74], [0, 0, 0], "#dfe6ea", { metalness: 0.2, roughness: 0.5 }); box(g, [0.78, 0.02, 0.01], [0, 1.18, 0.375], "#8a97a3");
-    box(g, [0.03, 0.4, 0.05], [0.3, 1.25, 0.4], STEEL); box(g, [0.03, 0.6, 0.05], [0.3, 0.45, 0.4], STEEL);
+    const steel = { metalness: 0.55, roughness: 0.34 };
+    box(g, [0.76, 1.78, 0.68], [0, 0.04, -0.03], "#c4ccd2", steel);
+    box(g, [0.77, 0.6, 0.06], [0, 1.2, 0.335], "#dfe6ea", steel); box(g, [0.77, 1.13, 0.06], [0, 0.05, 0.335], "#dfe6ea", steel); // two doors with a real gap between
+    for (const [y, h] of [[1.28, 0.38], [0.5, 0.58]]) box(g, [0.035, h, 0.05], [0.29, y, 0.395], STEEL);
+    box(g, [0.14, 0.04, 0.012], [-0.24, 1.68, 0.372], "#52606b"); box(g, [0.7, 0.05, 0.6], [0, 0, -0.03], "#2b2f36");
   },
   water_dispenser: (g) => {
     box(g, [0.42, 1.0, 0.4], [0, 0, 0], "#f2f4f6"); box(g, [0.34, 0.14, 0.04], [0, 0.55, 0.21], "#cfd6dd"); box(g, [0.05, 0.1, 0.06], [-0.07, 0.62, 0.24], "#2e86de"); box(g, [0.05, 0.1, 0.06], [0.07, 0.62, 0.24], "#e84118");
@@ -371,6 +383,7 @@ const BUILD = {
   rug: (g) => {
     const m = new THREE.Mesh(new THREE.BoxGeometry(1.86, 0.025, 1.86), [mat("#8a3a2a"), mat("#8a3a2a"), new THREE.MeshStandardMaterial({ map: rugTex(), roughness: 1 }), mat("#8a3a2a"), mat("#8a3a2a"), mat("#8a3a2a")]);
     m.position.y = 0.0125; m.receiveShadow = true; g.add(m);
+    for (const z of [-0.95, 0.95]) for (let x = -0.9; x <= 0.91; x += 0.1) box(g, [0.025, 0.012, 0.08], [x, 0, z], "#e8d9b5"); // fringe
   },
   premium_rug: (g) => {
     const edge = new THREE.Mesh(new THREE.BoxGeometry(1.86, 0.035, 1.86), mat("#b59a6b", { roughness: 1 })); edge.position.y = 0.0175; edge.receiveShadow = true; g.add(edge);
@@ -454,7 +467,14 @@ const BUILD = {
     tvOn(g, screenTex("game"), 1.5); box(g, [0.1, 0.32, 0.24], [0.6, 0.54, 0.05], "#f4f4f6"); box(g, [0.02, 0.28, 0.02], [0.65, 0.56, 0.17], glow("#2e86de", 1.2));
     for (const x of [0.2, 0.34]) { const p = box(g, [0.13, 0.04, 0.09], [x, 0.54, 0.2], "#f4f4f6"); p.rotation.y = 0.3; }
   },
-  speakers: (g) => { for (const s of [-1, 1]) { box(g, [0.34, 1.0, 0.34], [s * 0.24, 0, 0], "#1d2128"); cyl(g, [0.12, 0.12, 0.03], [s * 0.24, 0.28, 0.18], "#444b58").rotation.x = Math.PI / 2; cyl(g, [0.06, 0.06, 0.03], [s * 0.24, 0.75, 0.18], "#444b58").rotation.x = Math.PI / 2; } },
+  speakers: (g) => {
+    for (const s of [-1, 1]) {
+      const x = s * 0.24;
+      box(g, [0.34, 0.96, 0.34], [x, 0.04, 0], "#3a2a20", { surface: "wood" }); box(g, [0.3, 0.9, 0.02], [x, 0.07, 0.178], "#1d2128", { surface: "fabric" });
+      for (const [y, r] of [[0.3, 0.12], [0.72, 0.065]]) for (const [rr, z, c] of [[r, 0.192, "#aeb7c4"], [r * 0.82, 0.2, "#2a2f38"], [r * 0.3, 0.21, "#11141a"]]) cyl(g, [rr, rr, 0.016], [x, y, z], c).rotation.x = Math.PI / 2;
+      for (const fx of [-0.12, 0.12]) box(g, [0.05, 0.04, 0.28], [x + fx, 0, 0], "#15171c");
+    }
+  },
   piano: (g) => {
     box(g, [1.9, 1.4, 0.56], [0, 0, -0.14], "#16181d", { roughness: 0.35 }); box(g, [1.8, 0.07, 0.3], [0, 0.72, 0.2], "#16181d"); box(g, [1.7, 0.04, 0.26], [0, 0.79, 0.2], WHITE);
     for (let i = 0; i < 14; i++) if (![2, 6, 9, 13].includes(i)) box(g, [0.06, 0.03, 0.15], [-0.78 + i * 0.12, 0.83, 0.15], "#0b0b0e");
